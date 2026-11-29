@@ -4,6 +4,8 @@ import type {
   AdminContentStats,
   AdminDayTrend,
   AdminInactiveUser,
+  AdminInventoryChange,
+  AdminInventoryItem,
   AdminLessonStat,
   AdminLessonSummary,
   AdminManagedUser,
@@ -302,6 +304,22 @@ export async function updateAdminUserApi(
     body: JSON.stringify(payload),
   })
   return data.user
+}
+
+export async function listAdminInventoryApi(userId: number): Promise<AdminInventoryItem[]> {
+  const data = await requestApi<{ items: AdminInventoryItem[] }>(`/api/admin/users/${userId}/inventory`)
+  return data.items
+}
+
+export async function saveAdminInventoryItemApi(userId: number, itemId: number, change: AdminInventoryChange): Promise<void> {
+  await requestApi(`/api/admin/users/${userId}/inventory/${itemId}`, {
+    method: 'PUT',
+    body: JSON.stringify(change),
+  })
+}
+
+export async function removeAdminInventoryItemApi(userId: number, itemId: number): Promise<void> {
+  await requestApi(`/api/admin/users/${userId}/inventory/${itemId}`, { method: 'DELETE' })
 }
 
 export async function getAdminStatsOverviewApi(): Promise<AdminStatsOverview> {

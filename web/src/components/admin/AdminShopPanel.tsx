@@ -10,6 +10,8 @@ import {
   X,
 } from '@phosphor-icons/react'
 import { useI18n } from '../../i18n'
+import { useWallet } from '../../context/WalletContext'
+import { ApiError } from '../../services/apiClient'
 import {
   createAdminShopItemApi,
   deleteAdminShopItemApi,
@@ -33,6 +35,7 @@ import {
 import { CosmeticPreview } from '../shop/CosmeticPreview'
 import { AdminDialog } from './AdminDialog'
 import { AdminAsyncState } from './AdminAsyncState'
+import { useAdminConfirm } from './useAdminConfirm'
 import { formatCompact } from '../../utils/format'
 import { LEAGUE_TIERS } from '../../utils/league'
 
@@ -162,7 +165,10 @@ function ShopThumb({ item }: { item: AdminShopItem }) {
 }
 
 export function AdminShopPanel() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
+  const vi = lang === 'vi'
+  const { refresh } = useWallet()
+  const { confirm, confirmation } = useAdminConfirm()
   const [items, setItems] = useState<AdminShopItem[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -224,25 +230,29 @@ export function AdminShopPanel() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!draft) return
+    if (!draft || saving) return
     const price = Number(draft.price)
-    if (!Number.isInteger(price) || price < 0) {
-      setFormError('Giá phải là số nguyên không âm.')
+    if (!draft.price.trim() || !Number.isInteger(price) || price < 0 || price > 1_000_000) {
+      setFormError(vi ? 'Giá phải là số nguyên từ 0 đến 1.000.000.' : 'Enter a whole price from 0 to 1,000,000.')
       return
     }
     if (!draft.name.trim()) {
-      setFormError('Tên vật phẩm là bắt buộc.')
+      setFormError(t.adminRequired)
       return
     }
     if (draft.slot === 'booster' && !draft.boosterKind) {
-      setFormError('Vật phẩm tiêu hao cần chọn loại hiệu ứng.')
+      setFormError(vi ? 'Chọn loại hiệu ứng.' : 'Choose a consumable effect.')
       return
     }
-    const charges = Number(draft.boosterCharges)
-    const duration = Number(draft.boosterDuration)
-    if (!Number.isInteger(charges) || charges < 0 || !Number.isInteger(duration) || duration < 0) {
-      setFormError('Số lượt và thời lượng phải là số nguyên không âm.')
-      return
+    const timed = draft.boosterKind === 'xp_multiplier'
+    const charges = draft.slot === 'booster' && !timed ? Number(draft.boosterCharges) : 0
+    const duration = draft.slot === 'booster' && timed ? Number(draft.boosterDuration) : 0
+    if (draft.slot === 'booster') {
+      const quantity = timed ? duration : charges
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > (timed ? 10_080 : 1000)) {
+        setFormError(vi ? 'Nhập số lượt hoặc thời lượng hợp lệ.' : 'Enter a valid number of uses or duration.')
+        return
+      }
     }
     let style: Record<string, string | null> | null
     try {
@@ -279,7 +289,8 @@ export function AdminShopPanel() {
         setItems((current) => [...current, created])
       }
       setDraft(null)
-      setNotice({ tone: 'ok', text: 'Đã lưu vật phẩm.' })
+      setNotice({ tone: 'ok', text: vi ? 'Đã lưu vật phẩm.' : 'Item saved.' })
+      refresh()
     } catch (error) {
       setFormError(error instanceof Error ? error.message : t.adminSaveError)
     } finally {
@@ -288,24 +299,32 @@ export function AdminShopPanel() {
   }
 
   async function handleDelete(item: AdminShopItem) {
-    if (!window.confirm(`Xóa "${item.name}"? Người học đang sở hữu vật phẩm này cũng sẽ mất nó.`)) return
+    const message = vi ? `Xóa “${item.name}” khỏi danh mục?` : `Delete “${item.name}” from the catalogue?`
+    if (busyId !== null || !(await confirm(message))) return
     setBusyId(item.id)
     try {
       await deleteAdminShopItemApi(item.id)
       setItems((current) => current.filter((entry) => entry.id !== item.id))
-      setNotice({ tone: 'ok', text: `Đã xóa "${item.name}".` })
+      setNotice({ tone: 'ok', text: vi ? `Đã xóa “${item.name}”.` : `Deleted “${item.name}”.` })
+      refresh()
     } catch (error) {
-      setNotice({ tone: 'error', text: error instanceof Error ? error.message : t.adminSaveError })
+      const text = error instanceof ApiError && error.errors.includes('SHOP_ITEM_IN_USE')
+        ? (vi ? 'Vật phẩm đã được cấp cho người chơi. Bạn có thể ẩn khỏi cửa hàng.'
+          : 'This item has been assigned to players. You can hide it from the shop.')
+        : error instanceof Error ? error.message : t.adminSaveError
+      setNotice({ tone: 'error', text })
     } finally {
       setBusyId(null)
     }
   }
 
   async function toggleActive(item: AdminShopItem) {
+    if (busyId !== null) return
     setBusyId(item.id)
     try {
       const updated = await updateAdminShopItemApi(item.id, { active: !item.active })
       setItems((current) => current.map((entry) => (entry.id === updated.id ? updated : entry)))
+      refresh()
     } catch (error) {
       setNotice({ tone: 'error', text: error instanceof Error ? error.message : t.adminSaveError })
     } finally {
@@ -359,8 +378,11 @@ export function AdminShopPanel() {
 
       
         <ul className="admin-list is-video">
-          {filtered.map((item) => (
-            <li className={`admin-row${item.active ? '' : ' is-inactive'}`} key={item.id}>
+          {filtered.map((item) => {
+            const fallback = item.slot !== 'booster' && item.code === `${item.slot}_default`
+            const availabilityLabel = item.active ? (vi ? 'Ẩn bán' : 'Hide from shop') : (vi ? 'Mở bán' : 'Show in shop')
+            return (
+            <li className={`admin-row admin-shop-row${item.active ? '' : ' is-inactive'}`} key={item.id}>
               <span className="admin-shop-thumb">
                 <ShopThumb item={item} />
               </span>
@@ -372,21 +394,20 @@ export function AdminShopPanel() {
                   <span className="admin-chip">{item.price === 0 ? 'Miễn phí' : `${formatCompact(item.price)} RC`}</span>
                   <span className="admin-chip">{UNLOCK_LABEL[item.unlock_type]}{item.unlock_value ? ` · ${item.unlock_value}` : ''}</span>
                   {item.booster_kind && <span className="admin-chip is-xp">{BOOSTER_LABEL[item.booster_kind]}</span>}
-                  {!item.active && <span className="admin-chip is-warn">Đang ẩn</span>}
+                  {!item.active && <span className="admin-chip is-warn">{vi ? 'Đã ẩn khỏi cửa hàng' : 'Hidden from the shop'}</span>}
                   <span className="admin-row-meta-text">{item.code} · {item.visual_key}</span>
                 </div>
               </div>
               <div className="admin-row-actions">
-                <button
+                {!fallback && <button
                   type="button"
-                  className="admin-icon-btn"
+                  className="admin-text-btn"
                   onClick={() => void toggleActive(item)}
-                  disabled={busyId === item.id}
-                  title={item.active ? 'Ẩn khỏi shop' : 'Hiện trong shop'}
-                  aria-label={item.active ? 'Ẩn khỏi shop' : 'Hiện trong shop'}
+                  disabled={busyId !== null}
+                  aria-label={`${availabilityLabel} · ${item.name}`}
                 >
-                  <span className={`admin-status-dot${item.active ? ' is-on' : ''}`} />
-                </button>
+                  {availabilityLabel}
+                </button>}
                 <button
                   type="button"
                   className="admin-icon-btn"
@@ -396,22 +417,24 @@ export function AdminShopPanel() {
                 >
                   <PencilSimple size={16} />
                 </button>
-                <button
+                {!fallback && <button
                   type="button"
                   className="admin-icon-btn is-danger"
                   onClick={() => void handleDelete(item)}
-                  disabled={busyId === item.id}
+                  disabled={busyId !== null}
                   aria-label={t.adminDelete}
                   title={t.adminDelete}
                 >
                   <Trash size={16} />
-                </button>
+                </button>}
               </div>
             </li>
-          ))}
+            )
+          })}
         </ul>
       </AdminAsyncState>
 
+      {confirmation}
       <AdminDialog
         open={draft !== null}
         title={draft?.mode === 'edit' ? 'Sửa vật phẩm' : 'Thêm vật phẩm shop'}
@@ -540,43 +563,53 @@ export function AdminShopPanel() {
 
             {draft.slot === 'booster' && (
               <div className="admin-section">
-                <h4 className="admin-section-title">Hiệu ứng tiêu hao</h4>
+                <h4 className="admin-section-title">{vi ? 'Hiệu ứng tiêu hao' : 'Consumable effect'}</h4>
                 <div className="admin-field-row">
                   <label className="admin-field">
-                    <span>Loại hiệu ứng</span>
+                    <span>{vi ? 'Loại hiệu ứng' : 'Effect type'}</span>
                     <select
                       value={draft.boosterKind}
-                      onChange={(event) => setDraft({ ...draft, boosterKind: event.target.value as AdminBoosterKind | '' })}
+                      onChange={(event) => {
+                        const kind = event.target.value as AdminBoosterKind | ''
+                        setDraft({
+                          ...draft, boosterKind: kind,
+                          boosterCharges: kind === 'xp_multiplier' ? '0' : String(Number(draft.boosterCharges) || 1),
+                          boosterDuration: kind === 'xp_multiplier' ? String(Number(draft.boosterDuration) || 30) : '0',
+                        })
+                      }}
                       disabled={saving}
                     >
-                      <option value="">Chọn hiệu ứng</option>
+                      <option value="">{vi ? 'Chọn hiệu ứng' : 'Choose an effect'}</option>
                       {BOOSTER_KINDS.map((kind) => <option key={kind} value={kind}>{BOOSTER_LABEL[kind]}</option>)}
                     </select>
                   </label>
-                  <label className="admin-field">
-                    <span>Số lượt</span>
+                  {draft.boosterKind && draft.boosterKind !== 'xp_multiplier' && <label className="admin-field">
+                    <span>{vi ? 'Số lượt' : 'Uses'}</span>
                     <input
                       type="number"
-                      min={0}
+                      min={1}
+                      max={1000}
+                      required
                       step={1}
                       value={draft.boosterCharges}
                       onChange={(event) => setDraft({ ...draft, boosterCharges: event.target.value })}
                       disabled={saving}
                     />
-                  </label>
-                  <label className="admin-field">
-                    <span>Thời lượng (phút)</span>
+                  </label>}
+                  {draft.boosterKind === 'xp_multiplier' && <label className="admin-field">
+                    <span>{vi ? 'Thời lượng (phút)' : 'Duration (minutes)'}</span>
                     <input
                       type="number"
-                      min={0}
+                      min={1}
+                      max={10_080}
+                      required
                       step={1}
                       value={draft.boosterDuration}
                       onChange={(event) => setDraft({ ...draft, boosterDuration: event.target.value })}
                       disabled={saving}
                     />
-                  </label>
+                  </label>}
                 </div>
-                <p className="admin-field-hint">Cần ít nhất một trong hai: số lượt hoặc thời lượng.</p>
               </div>
             )}
 

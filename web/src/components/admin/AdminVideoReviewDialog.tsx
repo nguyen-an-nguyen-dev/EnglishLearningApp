@@ -14,6 +14,7 @@ import type {
 } from '../../types/admin'
 import { formatClock, youtubeVideoId } from '../../utils/videoPlayback'
 import { AdminDialog } from './AdminDialog'
+import { useAdminConfirm } from './useAdminConfirm'
 import { AdminSkeleton } from './AdminSkeleton'
 
 type Strings = ReturnType<typeof useI18n>['t']
@@ -107,7 +108,8 @@ interface AdminVideoReviewDialogProps {
 
 /** Reviews a video's AI-generated lines: play, edit, add or remove lines, then save and publish. */
 export function AdminVideoReviewDialog({ video: initialVideo, onClose, onUpdated }: AdminVideoReviewDialogProps) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
+  const { confirm, confirmation } = useAdminConfirm()
   const [video, setVideo] = useState(initialVideo)
   const [rows, setRows] = useState<DraftRow[]>([])
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null)
@@ -157,8 +159,9 @@ export function AdminVideoReviewDialog({ video: initialVideo, onClose, onUpdated
   const canSave = !loading && !busy && dirty && payload !== null
   const canPublish = isDraft && !loading && !busy && !dirty && payload !== null
 
-  const handleClose = () => {
-    if (dirty && !window.confirm(t.adminVideoDiscardConfirm)) return
+  async function handleClose() {
+    if (busy) return
+    if (dirty && !(await confirm(t.adminVideoDiscardConfirm, lang === 'vi' ? 'Bỏ thay đổi' : 'Discard changes'))) return
     onClose()
   }
   const youtubeId = youtubeVideoId(video.video_url)
@@ -226,7 +229,7 @@ export function AdminVideoReviewDialog({ video: initialVideo, onClose, onUpdated
   }
 
   async function handleUnpublish() {
-    if (busy || !window.confirm(t.adminVideoUnpublishConfirm(video.title))) return
+    if (busy || !(await confirm(t.adminVideoUnpublishConfirm(video.title), t.adminVideoUnpublish))) return
     setPending('unpublish')
     setFormError(null)
     try {
@@ -267,12 +270,13 @@ export function AdminVideoReviewDialog({ video: initialVideo, onClose, onUpdated
   )
 
   return (
+    <>
     <AdminDialog
       open
       title={t.adminVideoReviewTitle}
       scope={`${video.title} · ${video.cefr_level} · ${formatClock(video.duration_seconds)}`}
       busy={busy}
-      onClose={handleClose}
+      onClose={() => void handleClose()}
       footer={footer}
       className="is-wide"
     >
@@ -394,5 +398,7 @@ export function AdminVideoReviewDialog({ video: initialVideo, onClose, onUpdated
         )}
       </div>
     </AdminDialog>
+    {confirmation}
+    </>
   )
 }

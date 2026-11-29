@@ -1,5 +1,6 @@
+import type { PoolConnection } from 'mysql2/promise';
 import { HttpError } from '../../middleware/error-handler';
-import { pool } from '../../db/pool';
+import { inTransaction, pool } from '../../db/pool';
 import { levelForXp, levelProgress } from './gamification.levels';
 import * as repo from './gamification.repository';
 import { BOOSTER_BONUS, BOOSTER_SPECS } from './gamification.rewards';
@@ -95,11 +96,11 @@ interface UnlockContext {
   badgeCodes: string[];
 }
 
-async function loadUnlockContext(userId: number, xp: number): Promise<UnlockContext> {
+async function loadUnlockContext(userId: number, xp: number, executor: typeof pool | PoolConnection = pool): Promise<UnlockContext> {
   const [completedStages, badgeCodes, tier] = await Promise.all([
-    repo.countCompletedStages(userId),
-    repo.getUserBadgeCodes(userId),
-    repo.getLeagueTier(pool, userId),
+    repo.countCompletedStages(userId, executor),
+    repo.getUserBadgeCodes(userId, executor),
+    repo.getLeagueTier(executor, userId),
   ]);
   return {
     level: levelForXp(xp),
@@ -129,7 +130,7 @@ export async function getShop(userId: number): Promise<{ items: ShopItem[]; coin
   if (!balance) throw new HttpError(401, 'Invalid authentication token.');
 
   const [items, ownedIds, equipmentIds, context, boosterRows] = await Promise.all([
-    repo.listShopItems(),
+    repo.listShopItems(userId),
     repo.getOwnedItemIds(userId),
     repo.getEquipmentIds(userId),
     loadUnlockContext(userId, Number(balance.xp)),
@@ -141,7 +142,7 @@ export async function getShop(userId: number): Promise<{ items: ShopItem[]; coin
     const item = repo.toShopItem(row);
     item.owned = ownedIds.has(item.id);
     item.equipped = equipmentIds.get(item.slot) === item.id;
-    item.unlocked = isUnlocked(row, context);
+    item.unlocked = item.owned || isUnlocked(row, context);
     item.unlock_label = unlockLabel(row);
     const held = heldBoosters.get(item.id);
     if (held) {
@@ -160,62 +161,42 @@ export async function getShop(userId: number): Promise<{ items: ShopItem[]; coin
 }
 
 export async function purchaseItem(userId: number, itemId: number): Promise<{ item: ShopItem; coins: number }> {
-  const item = await repo.getShopItem(itemId);
-  if (!item) throw new HttpError(404, 'Item not found.');
-  if (item.slot === 'booster') return purchaseBooster(userId, item);
-
-  const balance = await repo.getBalance(userId);
-  if (!balance) throw new HttpError(401, 'Invalid authentication token.');
-
-  const connection = await pool.getConnection();
-  try {
-    await connection.beginTransaction();
-    const [rows] = await connection.execute<Array<import('mysql2').RowDataPacket & { coins: number }>>(
-      'SELECT coins FROM users WHERE id = ? FOR UPDATE',
-      [userId],
-    );
-    const coins = Number(rows[0]?.coins ?? 0);
-    const [owned] = await connection.execute<import('mysql2').RowDataPacket[]>(
-      'SELECT 1 AS ok FROM user_inventory WHERE user_id = ? AND item_id = ? LIMIT 1',
-      [userId, item.id],
-    );
-
-    if (owned.length > 0) {
-      await connection.commit();
-      const view = repo.toShopItem(item);
-      view.owned = true;
-      view.unlocked = true;
+  return inTransaction(async (connection) => {
+    const user = await repo.lockEconomyUser(connection, userId);
+    if (!user) throw new HttpError(401, 'Invalid authentication token.');
+    const item = await repo.getShopItem(connection, itemId);
+    if (!item) throw new HttpError(404, 'Item not found.');
+    const coins = Number(user.coins);
+    const view = { ...repo.toShopItem(item), owned: true };
+    if (item.slot !== 'booster' && await repo.isItemOwned(connection, userId, item.id)) {
       return { item: view, coins };
     }
-
-    const context = await loadUnlockContext(userId, Number(balance.xp));
-    if (!isUnlocked(item, context)) {
-      throw new HttpError(403, `This item is locked. ${unlockLabel(item)}`, ['ITEM_LOCKED']);
+    if (item.unlock_type !== 'default') {
+      const context = await loadUnlockContext(userId, Number(user.xp), connection);
+      if (!isUnlocked(item, context)) throw new HttpError(403, `This item is locked. ${unlockLabel(item)}`, ['ITEM_LOCKED']);
     }
-    if (coins < Number(item.price)) {
+
+    const price = Number(item.price);
+    if (coins < price) {
       throw new HttpError(422, 'Not enough Race Coin for this item.', ['INSUFFICIENT_COINS']);
     }
-
-    await connection.execute('UPDATE users SET coins = coins - ? WHERE id = ?', [item.price, userId]);
-    await repo.ensureOwned(connection, userId, item);
-    await connection.commit();
-
-    const view = repo.toShopItem(item);
-    view.owned = true;
-    view.unlocked = true;
-    return { item: view, coins: coins - Number(item.price) };
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+    await connection.execute('UPDATE users SET coins = coins - ? WHERE id = ?', [price, userId]);
+    if (item.slot === 'booster') {
+      await grantPurchasedBooster(connection, userId, item);
+      const held = repo.boosterCountsByItem(await repo.listBoosters(userId, connection)).get(item.id);
+      view.charges = held?.charges ?? 0;
+      view.active_until = held?.until ?? null;
+    } else {
+      await repo.ensureOwned(connection, userId, item);
+    }
+    return { item: view, coins: coins - price };
+  });
 }
 
 // Buying a consumable differs from a cosmetic: it never enters `user_inventory`
 // (that table means permanent ownership), it tops up a charge counter or extends
 // a deadline. Repeat buys are allowed on purpose.
-async function purchaseBooster(userId: number, item: ShopItemRow): Promise<{ item: ShopItem; coins: number }> {
+async function grantPurchasedBooster(connection: PoolConnection, userId: number, item: ShopItemRow): Promise<void> {
   // Behaviour is read from the catalogue row so an admin can add a consumable
   // without touching BOOSTER_SPECS. The old map stays as a fallback for rows
   // created before the booster columns existed.
@@ -230,59 +211,27 @@ async function purchaseBooster(userId: number, item: ShopItemRow): Promise<{ ite
     throw new HttpError(422, 'This consumable has no effect configured.', ['UNKNOWN_BOOSTER']);
   }
 
-  const connection = await pool.getConnection();
-  try {
-    await connection.beginTransaction();
-    const [rows] = await connection.execute<Array<import('mysql2').RowDataPacket & { coins: number }>>(
-      'SELECT coins FROM users WHERE id = ? FOR UPDATE',
-      [userId],
-    );
-    const coins = Number(rows[0]?.coins ?? 0);
-    if (coins < Number(item.price)) {
-      throw new HttpError(422, 'Not enough Race Coin for this item.', ['INSUFFICIENT_COINS']);
+  await repo.addBoosterInTx(connection, userId, item.id, kind, charges, durationMs);
+  const bonus = BOOSTER_BONUS[item.code];
+  if (bonus) {
+    const xpItem = await repo.findShopItemByCode(connection, 'booster_xp2');
+    if (xpItem) {
+      await repo.addBoosterInTx(connection, userId, xpItem.id, 'xp_multiplier', 0, bonus.xpCardMs);
     }
-
-    await connection.execute('UPDATE users SET coins = coins - ? WHERE id = ?', [item.price, userId]);
-    await repo.addBoosterInTx(connection, userId, item.id, kind, charges, durationMs);
-
-    const bonus = BOOSTER_BONUS[item.code];
-    if (bonus) {
-      const xpItem = await repo.findShopItemByCode(connection, 'booster_xp2');
-      if (xpItem) {
-        await repo.addBoosterInTx(connection, userId, xpItem.id, 'xp_multiplier', 0, bonus.xpCardMs);
-      }
-    }
-
-    await connection.commit();
-
-    const boosterRows = await repo.listBoosters(userId);
-    const held = repo.boosterCountsByItem(boosterRows).get(item.id);
-    const view = repo.toShopItem(item);
-    view.owned = true;
-    view.unlocked = true;
-    view.charges = held?.charges ?? 0;
-    view.active_until = held?.until ?? null;
-    return { item: view, coins: coins - Number(item.price) };
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
   }
 }
 
 export async function equipCosmetic(userId: number, itemId: number): Promise<ShopItem> {
-  const item = await repo.getShopItem(itemId);
-  if (!item) throw new HttpError(404, 'Item not found.');
-  if (!(await repo.isItemOwned(pool, userId, item.id))) {
-    throw new HttpError(403, 'You do not own this item.', ['ITEM_NOT_OWNED']);
-  }
-
-  await repo.equipItem(pool, userId, item.slot, item.id);
-  const view = repo.toShopItem(item);
-  view.owned = true;
-  view.equipped = true;
-  return view;
+  return inTransaction(async (connection) => {
+    if (!(await repo.lockEconomyUser(connection, userId))) throw new HttpError(401, 'Invalid authentication token.');
+    const item = await repo.getShopItem(connection, itemId, false);
+    if (!item) throw new HttpError(404, 'Item not found.');
+    if (item.slot === 'booster' || !(await repo.isItemOwned(connection, userId, item.id))) {
+      throw new HttpError(403, 'You do not own this cosmetic.', ['ITEM_NOT_OWNED']);
+    }
+    await repo.equipItem(connection, userId, item.slot, item.id);
+    return { ...repo.toShopItem(item), owned: true, equipped: true };
+  });
 }
 
 /** Falling back to the slot's default keeps a slot from ever rendering empty. */
@@ -290,15 +239,14 @@ export async function unequipSlot(userId: number, slot: string): Promise<ShopIte
   if (slot !== 'car' && slot !== 'frame' && slot !== 'nameplate') {
     throw new HttpError(422, 'Unknown cosmetic slot.', ['INVALID_SLOT']);
   }
-  const items = await repo.listShopItems();
-  const fallback = items.find((row) => row.slot === slot && row.unlock_type === 'default');
-  if (!fallback) throw new HttpError(404, 'No default item for this slot.');
-  await repo.ensureOwned(pool, userId, fallback);
-  await repo.equipItem(pool, userId, slot, fallback.id);
-  const view = repo.toShopItem(fallback);
-  view.owned = true;
-  view.equipped = true;
-  return view;
+  return inTransaction(async (connection) => {
+    if (!(await repo.lockEconomyUser(connection, userId))) throw new HttpError(401, 'Invalid authentication token.');
+    const fallback = await repo.getDefaultCosmetic(connection, slot);
+    if (!fallback) throw new HttpError(404, 'No default item for this slot.');
+    await repo.ensureOwned(connection, userId, fallback);
+    await repo.equipItem(connection, userId, slot, fallback.id);
+    return { ...repo.toShopItem(fallback), owned: true, equipped: true };
+  });
 }
 
 export async function getRewards(userId: number): Promise<{ streak: number; daily: QuestView[]; weekly: QuestView[] }> {

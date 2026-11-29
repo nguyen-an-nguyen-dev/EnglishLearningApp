@@ -1,6 +1,7 @@
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { pool } from '../../db/pool';
 import { HttpError } from '../../middleware/error-handler';
+import { playableLesson } from '../learning/lesson-visibility';
 import { VISIBLE_TO_USER_SQL } from '../video/video.repository';
 import { isRecord } from '../../utils/validation';
 import { parseChatAction } from './ai.parsing';
@@ -146,7 +147,7 @@ export async function getStudyStats(userId: number, libraries = getBuddyVideoLib
   const [countRows, lessonRows, completedRows, videoLibraries, historyRows] = await Promise.all([
     pool.execute<CountDbRow[]>(
       `SELECT
-         (SELECT COUNT(*) FROM lessons) AS total_lessons,
+         (SELECT COUNT(*) FROM lessons l WHERE ${playableLesson}) AS total_lessons,
          (SELECT COUNT(*) FROM progress WHERE user_id = ? AND status = 'completed' AND score = 100) AS completed_lessons,
          (SELECT COUNT(*) FROM saved_words WHERE user_id = ?) AS saved_words,
          (SELECT COUNT(*) FROM translations WHERE user_id = ?) AS translations,
@@ -168,6 +169,7 @@ export async function getStudyStats(userId: number, libraries = getBuddyVideoLib
     pool.execute<LessonDbRow[]>(
       `SELECT l.id, l.title, l.topic, s.title AS stage_title
        FROM lessons l JOIN stages s ON s.id = l.stage_id
+       WHERE ${playableLesson}
        ORDER BY s.sort_order, l.sort_order, l.id`,
     ),
     pool.execute<IdDbRow[]>(

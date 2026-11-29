@@ -8,12 +8,14 @@ import './speaking.css'
 interface Props {
   sample: string
   disabled?: boolean
+  /** `disc` swaps the compact button for the big record disc of the lesson screen. */
+  variant?: 'default' | 'disc'
   onStart?: () => void
   onBusyChange?: (busy: boolean) => void
   onResult?: (result: SpeechPractice) => void
 }
 
-export function SpeakingPractice({ sample, disabled = false, onStart, onBusyChange, onResult }: Props) {
+export function SpeakingPractice({ sample, disabled = false, variant = 'default', onStart, onBusyChange, onResult }: Props) {
   const { t } = useI18n()
   const [phase, setPhase] = useState<'idle' | 'starting' | 'recording' | 'processing'>('idle')
   const [result, setResult] = useState<SpeechPractice | null>(null)
@@ -73,14 +75,30 @@ export function SpeakingPractice({ sample, disabled = false, onStart, onBusyChan
       : phase === 'processing' ? t.speakingProcessing : t.speakingRecord
   const statuses = { matched: t.speakingMatched, missing: t.speakingMissing, different: t.speakingDifferent }
 
+  const disc = variant === 'disc'
+  const busy = disabled || phase === 'starting' || phase === 'processing'
   return (
-    <div className="speaking-practice">
-      <button type="button" className="speaking-control"
-        aria-pressed={recording} disabled={disabled || phase === 'starting' || phase === 'processing'}
-        onClick={() => recording ? recorder.current?.stop() : start()}>
-        {recording ? <Stop size={18} aria-hidden="true" /> : <Microphone size={18} aria-hidden="true" />}
-        {label}
-      </button>
+    <div className={`speaking-practice${disc ? ' is-disc' : ''}`}>
+      {disc ? (
+        <button type="button" className="speaking-disc"
+          aria-pressed={recording} disabled={busy}
+          onClick={() => recording ? recorder.current?.stop() : start()}>
+          <span className="speaking-disc-icon" aria-hidden="true">
+            {recording ? <Stop size={34} weight="fill" /> : <Microphone size={34} weight="fill" />}
+          </span>
+          <span className="speaking-disc-copy">
+            <b>{label}</b>
+            <span>{recording ? 'Chạm để dừng và gửi' : 'Chạm để bắt đầu nói'}</span>
+          </span>
+        </button>
+      ) : (
+        <button type="button" className="speaking-control"
+          aria-pressed={recording} disabled={busy}
+          onClick={() => recording ? recorder.current?.stop() : start()}>
+          {recording ? <Stop size={18} aria-hidden="true" /> : <Microphone size={18} aria-hidden="true" />}
+          {label}
+        </button>
+      )}
       {error && <p className="lesson-inline-error" role="alert">{error}</p>}
       {result && (
         <div className="speaking-result" role="status">

@@ -53,6 +53,7 @@ export async function updateUser(
   const seasonId = await ensureCurrentSeason();
   const status = await repo.updateUserProgressTx(actingAdminId, userId, seasonId, patch);
   if (status === 'not_found') throw new HttpError(404, 'User not found.');
+  if (status === 'actor_not_admin') throw new HttpError(403, 'Administrator access required.');
   if (status === 'cannot_demote_self') {
     throw new HttpError(422, 'You cannot remove your own admin role.', ['CANNOT_DEMOTE_SELF']);
   }

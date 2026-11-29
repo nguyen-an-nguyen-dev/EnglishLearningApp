@@ -20,6 +20,7 @@ import type { AdminBattlePart, AdminBattleWord, BattleWordPayload, CefrLevel } f
 import { BATTLE_PARTS_OF_SPEECH, CEFR_LEVELS } from '../../types/admin'
 import { AdminDialog } from './AdminDialog'
 import { AdminAsyncState } from './AdminAsyncState'
+import { useAdminConfirm } from './useAdminConfirm'
 
 const PART_LABEL: Record<AdminBattlePart, string> = {
   noun: 'Danh từ',
@@ -86,7 +87,9 @@ function payloadFrom(draft: WordDraft): BattleWordPayload {
 }
 
 export function AdminArenaPanel() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
+  const vi = lang === 'vi'
+  const { confirm, confirmation } = useAdminConfirm()
   const [words, setWords] = useState<AdminBattleWord[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -142,7 +145,7 @@ export function AdminArenaPanel() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!draft) return
+    if (!draft || saving) return
     const payload = payloadFrom(draft)
     if (!payload.word_en || !payload.translation_vi || !payload.explanation_vi
       || !payload.example_en || !payload.example_vi) {
@@ -169,12 +172,13 @@ export function AdminArenaPanel() {
   }
 
   async function handleDelete(word: AdminBattleWord) {
-    if (!window.confirm(`Xóa từ "${word.word_en}" khỏi đấu trường?`)) return
+    const message = vi ? `Xóa “${word.word_en}” khỏi bộ từ Đấu trường?` : `Remove “${word.word_en}” from the Arena?`
+    if (busyId !== null || !(await confirm(message))) return
     setBusyId(word.id)
     try {
       await deleteAdminBattleWordApi(word.id)
       setWords((current) => current.filter((entry) => entry.id !== word.id))
-      setNotice({ tone: 'ok', text: `Đã xóa "${word.word_en}".` })
+      setNotice({ tone: 'ok', text: vi ? `Đã xóa “${word.word_en}”.` : `Removed “${word.word_en}”.` })
     } catch (error) {
       setNotice({ tone: 'error', text: error instanceof Error ? error.message : t.adminSaveError })
     } finally {
@@ -271,6 +275,7 @@ export function AdminArenaPanel() {
         </ul>
       </AdminAsyncState>
 
+      {confirmation}
       <AdminDialog
         open={draft !== null}
         title={draft?.mode === 'edit' ? 'Sửa từ vựng' : 'Thêm từ vựng đấu trường'}

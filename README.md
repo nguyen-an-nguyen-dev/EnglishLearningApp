@@ -1,35 +1,39 @@
 # Engorace — English Learning Platform
 
-Engorace là nền tảng học tiếng Anh trên web và mobile. Người học đi theo lộ trình
+Engorace là nền tảng học tiếng Anh. Bản web cho phép người học đi theo lộ trình
 bài học có cấu trúc, luyện nghe qua video YouTube, ôn từ vựng theo lịch lặp lại
-ngắt quãng, và thi đấu từ vựng thời gian thực với người khác. Trợ lý AI **En Buddy**
-trả lời câu hỏi và gợi ý nội dung nên học tiếp.
+ngắt quãng, và thi đấu từ vựng thời gian thực với người khác. Trợ lý **Bác Turbo**
+nhận câu hỏi bằng giọng nói hoặc văn bản, tra cứu tài nguyên và gợi ý nội dung học tiếp.
+
+[Backend và API](backend/README.md) · [Web và triển khai](web/README.md) ·
+[Kiến trúc và benchmark AI](backend/src/modules/ai/README.md) ·
+[Tài nguyên Gara](web/src/components/cosmetics/garage/README.md)
 
 ---
 
 ## 1. Tổng quan kiến trúc
 
 ```
-┌──────────────────────┐      ┌──────────────────────┐
-│  web/ (React 19)     │      │  mobile/ (Expo, RN)  │
-│  Vite, Tailwind 4    │      │  expo-router         │
-└──────────┬───────────┘      └──────────┬───────────┘
-           │ HTTP /api, /media          │ HTTP /api
-           │ WebSocket /socket.io       │ WebSocket /socket.io
-           ▼                            ▼
+┌──────────────────────┐
+│ web/ React 19 + Vite │
+└──────────┬───────────┘
+           │ HTTP /api, /media
+           │ Socket.IO /socket.io
+           ▼
 ┌────────────────────────────────────────────────────────┐
 │  backend/ — Express 5 + Socket.IO (Node.js, TypeScript)│
 │  middleware: request-id, security headers, CORS,       │
 │              authenticate (JWT), requireAdmin          │
-│  modules: auth · learning · review · gamification ·    │
+│  modules: auth · learning · analytics · gamification · │
 │           battle · ai · buddy · video · speech ·       │
 │           translation · ranking · badges · reminders · │
-│           analytics · admin                            │
+│           admin                                        │
 └───────────┬───────────────────────┬────────────────────┘
             ▼                       ▼
    MariaDB / MySQL (mysql2)   Dịch vụ ngoài
    pool 10 kết nối            Token Harbor · Gemini ·
-                              SMTP · Google / Facebook · YouTube
+                              AssemblyAI · Edge TTS · SMTP
+                              Google / Facebook · YouTube
                               (yt-dlp) · Cloudinary · Supabase
 ```
 
@@ -38,7 +42,6 @@ trả lời câu hỏi và gợi ý nội dung nên học tiếp.
 | Lớp | Công nghệ |
 |---|---|
 | Web | React 19, TypeScript, Vite, Tailwind 4, Phosphor icons, Fontsource (Be Vietnam Pro, Fraunces) |
-| Mobile | Expo, React Native, expo-router, socket.io-client, expo-secure-store |
 | API | Node.js, Express 5, Socket.IO, multer (upload), nodemailer (OTP) |
 | Dữ liệu | MariaDB/MySQL qua `mysql2`, schema trong `backend/database/init.sql` |
 | Xác thực | bcrypt (mật khẩu), JWT, Google ID token, Facebook Graph API |
@@ -49,8 +52,6 @@ trả lời câu hỏi và gợi ý nội dung nên học tiếp.
 ```
 backend/   API Express, các module nghiệp vụ, script và test
 web/       Ứng dụng React cho người học và trang /admin
-mobile/    Ứng dụng Expo
-docs/      Đặc tả, sơ đồ UML, ghi chú kiến trúc
 ```
 
 ### Quy ước backend
@@ -72,19 +73,21 @@ docs/      Đặc tả, sơ đồ UML, ghi chú kiến trúc
   `LearningProvider` → `WalletProvider`.
 - `services/apiClient.ts` tự gắn token. Khi API trả 401, client xóa phiên và phát
   sự kiện `englearn:session-expired`.
-- **Mobile**: `services/api.ts` chọn địa chỉ API theo thứ tự `EXPO_PUBLIC_API_URL`,
-  rồi host của Expo dev server (`http://<host>:3000/api`), Android emulator
-  (`10.0.2.2`), cuối cùng là `localhost`. Token lưu trong SecureStore; trên web dùng
-  bộ nhớ tạm.
 
 ---
 
 ## 2. Cài đặt môi trường local
 
-1. **Cơ sở dữ liệu**: `init.sql` chỉ tạo schema; `seeds.sql` chỉ chứa dữ liệu.
-   ```bash
-   mysql -u root -p < backend/database/init.sql
-   mysql -u root -p english_learning < backend/database/seeds.sql
+Chuẩn bị Node.js 22.12 trở lên, npm và MariaDB hoặc MySQL. Chạy các lệnh dưới đây
+từ thư mục gốc. Nếu hệ thống dùng lệnh `mariadb`, dùng lệnh đó thay cho `mysql`.
+
+1. **Cơ sở dữ liệu mới**. Mở MySQL CLI từ thư mục gốc, sau đó nạp schema và seed.
+   ```text
+   mysql -u root -p
+   mysql> SOURCE backend/database/init.sql;
+   mysql> USE english_learning;
+   mysql> SOURCE backend/database/seeds.sql;
+   mysql> EXIT;
    ```
 2. **`backend/.env`** (tối thiểu):
    ```env
@@ -92,19 +95,25 @@ docs/      Đặc tả, sơ đồ UML, ghi chú kiến trúc
    DB_HOST=localhost
    DB_PORT=3306
    DB_USER=root
-   DB_PASSWORD=root
+   DB_PASSWORD=<mật khẩu MySQL local>
    DB_NAME=english_learning
-   JWT_SECRET=<chuỗi ngẫu nhiên đủ dài>
+   JWT_SECRET=<chuỗi bí mật ít nhất 32 ký tự>
    CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
    ```
    Các biến AI, OTP/SMTP, speech, Cloudinary và đăng nhập mạng xã hội được mô tả ở các mục bên dưới.
-3. **Chạy**:
-   ```bash
-   cd backend && npm install && npm run dev
-   cd web && npm install && npm run dev
+3. **Chạy**. Mở hai terminal riêng từ thư mục gốc.
+   ```text
+   # Terminal 1
+   npm --prefix backend ci
+   npm --prefix backend run dev
+
+   # Terminal 2
+   npm --prefix web ci
+   npm --prefix web run dev
    ```
    Vite proxy `/api`, `/media` và `/socket.io` sang `http://localhost:3000`.
-   Trang quản trị: `http://localhost:5173/admin`.
+   [Web](http://localhost:5173) · [Trang quản trị](http://localhost:5173/admin) ·
+   [Kiểm tra API qua Vite](http://localhost:5173/api/health).
 
    Các địa chỉ tab người học gồm `/study`, `/videolearning`, `/translate`, `/arena`,
    `/rankings`, `/gara` và `/profile`. Các tab quản trị nằm tại `/admin/overview`,
@@ -114,8 +123,8 @@ docs/      Đặc tả, sơ đồ UML, ghi chú kiến trúc
    tĩnh tiếp tục được phục vụ riêng.
 
 Avatar: nếu cấu hình Cloudinary thì upload lên đó; lỗi hoặc thiếu cấu hình thì lưu cục
-bộ dưới `/media/avatars`. CSDL tạo từ trước các thay đổi này cần chạy các file trong
-`backend/database/migrations/` theo thứ tự ngày (`2026-11-22-user-avatars.sql`,
+bộ dưới `/media/avatars`. Với CSDL đã có dữ liệu, sao lưu rồi áp dụng các migration
+còn thiếu trong `backend/database/migrations/` theo thứ tự ngày (`2026-11-22-user-avatars.sql`,
 `2026-11-23-remove-lapis-league.sql`, `2026-11-24-video-publish-status.sql`,
 `2026-11-26-speaking-question-type.sql`) sau khi sao lưu. Seed mới bổ sung câu đọc mẫu và
 đáp án tương ứng bằng ID riêng.
@@ -125,20 +134,21 @@ bộ dưới `/media/avatars`. CSDL tạo từ trước các thay đổi này c�
 ```bash
 cd backend
 npm run seed:demo    # scripts/seed-demo.mjs: tạo 60 learner demo (10 người mỗi hạng)
-npm run db:verify    # scripts/verify-database-split.mjs: kiểm tra tách schema/seed
+npm run db:verify    # dựng lại schema/seed trong DB tạm để so sánh số hàng
 ```
+
+`db:verify` xóa rồi tạo lại cơ sở dữ liệu tạm `english_learning_verify` theo mặc định.
+Chỉ cấu hình `DB_VERIFY_NAME` thành tên dành riêng cho kiểm tra.
 
 ### Lệnh kiểm thử và build
 
 ```bash
-# backend
-npm run typecheck
-npm test             # scripts/run-tests.mjs
-
-# web
-npm run lint
-npm run test
-npm run build        # tsc -b && vite build
+npm --prefix backend run typecheck
+npm --prefix backend test
+npm --prefix backend run build
+npm --prefix web run lint
+npm --prefix web test
+npm --prefix web run build
 ```
 
 ---
@@ -220,7 +230,7 @@ hoàn thành xa nhất:
 - Nếu nhận `NO_SPEECH`, giao diện yêu cầu thu lại ngay, không gọi `/check` và không trừ tim.
   **Hiện không nói được (15 phút)** chuyển các câu Nói sang nghe và gõ. Mốc
   `speakingMutedUntil` trong localStorage áp dụng qua các câu và bài. Khi đồng hồ đếm
-  ngược về 0 hoặc chọn **Tôi đã nói được**, mic xuất hiện trở lại. Mobile dùng ô gõ cho câu Nói.
+  ngược về 0 hoặc chọn **Tôi đã nói được**, mic xuất hiện trở lại.
 
 Câu sai của các loại bài hiện có được ghi vào `learning_answer_attempts` và đưa vào hàng đợi
 ôn tập (mục 5). Với `speaking`, ứng dụng chỉ lưu tiến độ hoàn thành bài học thông thường.
@@ -373,13 +383,12 @@ Bản thu, transcript, điểm từng lượt thu và dữ liệu nhịp nói kh
 
 ---
 
-## 8. En Buddy — trợ lý AI và gợi ý
+## 8. Bác Turbo — trợ lý AI và gợi ý
 
 **Route**: `/api/buddy/*` (Buddy), `/api/ai/*` (chat và kế hoạch học). Đều cần đăng nhập.
 
 ### Gợi ý tự động (không dùng AI)
-`GET /api/buddy/nudges` gọi `buildNudges`, một bộ quy tắc dựa trên tiến độ, lỗi sai và các
-mục đến hạn ôn tập. Không gọi model nên luôn nhanh.
+`GET /api/buddy/nudges` tổng hợp tiến độ, chủ đề còn yếu và lịch nhắc đến hạn bằng quy tắc.
 
 ### Lời nhắc học
 - `POST /api/buddy/reminder-suggestion` (`acceptSuggestion`) nhận gợi ý người dùng chấp nhận,
@@ -400,11 +409,15 @@ của tin nhắn, mặc định là tiếng Việt.
 - Với vật phẩm, Buddy mở Gara, khoanh thẻ và báo điều kiện mở khóa hoặc số RC còn thiếu.
   Người học tự chọn nút mua trên thẻ.
 
-`parseBuddyCommand` nhận diện lệnh rõ ràng trước pipeline AI. Nội dung và đích được giải từ
-snapshot dữ liệu thật (`buildBuddySnapshot`), gồm tiến độ, catalog video đã xuất bản, ví,
-Gara và giải đấu. Action `open_lesson` có `mode: 'open' | 'reveal'`. `open` vào bài,
-còn `reveal` chỉ khoanh vùng, kể cả khi bài khóa. `show_shop_item` mở Gara và khoanh
-đúng vật phẩm. `spotlight` khoanh các vùng hồ sơ, số dư và hạng tuần.
+Các lượt tra cứu chỉ đọc dữ liệu cần cho yêu cầu. Bác Turbo có thể tìm trong Sổ từ vựng,
+đếm mục đến hạn, gợi ý video theo chủ đề, trình độ và thời lượng, hoặc xếp việc học theo
+số phút còn lại. Lệnh nhiều bước có thể hiện nhiều nút đích theo đúng thứ tự.
+Câu hỏi tiếp như “mở mục thứ hai” dùng các gợi ý của lượt trước và kiểm tra lại quyền truy cập.
+Lệnh `open_lesson` với `mode: 'open'` vào bài. Chế độ `reveal` đánh dấu vị trí, kể cả khi bài khóa.
+
+Web gửi `Accept: application/x-ndjson` để nhận các dòng `draft` rồi `answer`.
+Điều hướng và lời nhắc lấy kết quả đã xác thực từ `answer`. Lời nhắc cần người học xác nhận.
+Client gửi yêu cầu JSON thông thường vẫn nhận được JSON.
 
 ### 8.1 Chat AI (`/api/ai/chats`)
 - `POST /chats` tạo phiên; `GET /chats`, `GET /chats/:chatId`, `DELETE /chats/:chatId` quản lý phiên.
@@ -412,27 +425,11 @@ còn `reveal` chỉ khoanh vùng, kể cả khi bài khóa. `show_shop_item` m�
 - `GET /chats/:chatId/feedback` trả phản hồi của phiên; `GET /study-plan` trả kế hoạch học
   (`buildStudyPlan`, dựa trên `pickNextLesson`).
 
-Mỗi lượt của `ai.service` đi qua `ai.pipeline.ts`:
-
-1. **Phân loại ý định** (`resolveTurnIntent`): chỉ khi ý định là `chat` chung mới gọi
-   `classifyChatIntent`. Yêu cầu điều hướng, kế hoạch học… được xử lý theo quy tắc trong `ai.study.ts`
-   (`resolveNavigationRequest`, `resolveChatAction`), không cần model.
-2. **Sinh bản nháp** (`answerTurn` → `generateReply`): thử lần lượt **Token Harbor**
-   (`TH_MODEL`, mặc định `deepseek-v4.1-flash-1017`), rồi **Gemini** (`AI_FALLBACK_MODEL`,
-   mặc định `gemini-2.5-flash`). Llama đã bị bỏ khỏi chain sinh văn bản. Mỗi lần gọi có thời hạn riêng; một bước bị bỏ qua khi thời gian còn lại
-   dưới `MIN_STEP_MS = 750` ms. Nếu lượt sinh bản nháp lỗi, có câu trả lời offline
-   (`buildOfflineCoachReply`) thì dùng nó, không thì báo lỗi.
-3. **Không kiểm duyệt, không sửa lại.** Bản nháp đầu tiên là câu trả lời. Các bước review
-   (`reviewAnswer`) và sửa (`repairReply`) đã bỏ khỏi luồng chat để giảm độ trễ. Mỗi lượt chỉ có một
-   lần sinh câu trả lời; chỉ khi provider lỗi mới chuyển sang provider dự phòng.
-
-Ngân sách thời gian: `AI_TURN_BUDGET_MS` (mặc định 30 giây) cho toàn lượt, `AI_TIMEOUT_MS`
-(mặc định 40 giây) cho một lần gọi; `COACH_TIMEOUT_MS = 25 giây`, `MAX_REPLY_TOKENS = 1500`. Lượt `chat` và `plan` (và kế hoạch học) dùng
-`SHORT_REPLY_TOKENS = 700` và prompt yêu cầu dưới 400 ký tự, vì câu trả lời được đọc to.
-Lịch sử đưa vào model là 10 tin nhắn gần nhất (`MAX_CONTEXT_MESSAGES = 10`). Khi tất cả provider lỗi, API trả 503
-`The AI service is temporarily unavailable. Please try again later.`
-
-Tài liệu chi tiết nhất về AI: [backend/src/modules/ai/README.md](backend/src/modules/ai/README.md).
+Yêu cầu cần sinh văn bản dùng Token Harbor qua `TH_API_KEY` và có thể chuyển sang
+Gemini qua `AI_API_KEY`. Bác Turbo dùng `BUDDY_FALLBACK_MODEL` để cấu hình riêng mô hình
+dự phòng. Hệ thống chọn lượng lịch sử và dữ liệu theo từng lượt, truy xuất ví dụ cũ
+khi người học hỏi lại và kiểm tra quyền truy cập trước khi trả đích điều hướng.
+[Kiến trúc, thời hạn và benchmark của AI](backend/src/modules/ai/README.md)
 
 ---
 
@@ -443,8 +440,8 @@ Tài liệu chi tiết nhất về AI: [backend/src/modules/ai/README.md](backen
 `POST /api/videos/:videoId/complete`, `GET|POST /api/vocabulary`, `DELETE /api/vocabulary/:word`.
 
 ### Thư viện
-`GET /api/videos` trả video chung do admin thêm và video cá nhân đã nhập. Mỗi video có các
-**đoạn** (segments) gồm câu tiếng Anh và phụ đề.
+`GET /api/videos` liệt kê video chung đã xuất bản và video cá nhân của người gọi.
+`GET /api/videos/:videoId` trả chi tiết, gồm các đoạn phụ đề, tiến độ và từ vựng.
 
 ### Video chung: nháp và xuất bản
 Admin nhập video chung qua YouTube thì video luôn ở trạng thái **nháp** (`published_at` rỗng).
@@ -464,8 +461,8 @@ Quy trình:
 4. `fetchYouTubeImportSource` dùng `youtube-dl-exec` (yt-dlp) lấy tiêu đề, phụ đề tiếng Anh và thời lượng.
    Video từ `MAX_IMPORT_DURATION_SECONDS = 300` giây (5 phút) trở lên bị từ chối với `422 VIDEO_TOO_LONG`.
    Livestream bị từ chối với `422 VIDEO_LIVE`, video không có thời lượng cố định với `422 VIDEO_NO_DURATION`.
-5. Phụ đề được chia thành đoạn (`video.segmentation.ts`), mỗi đoạn không vượt `MAX_SEGMENT_MS = 12 giây`
-   (`video.youtube.ts`). Sau đó `refineSegmentsWithAi` gửi tối đa `MAX_AI_UNITS = 500` câu để tinh
+5. Bộ chia phụ đề dùng mốc `MAX_SEGMENT_MS = 12 giây` và có thể ghép đuôi ngắn.
+   Sau đó `refineSegmentsWithAi` dùng tối đa `MAX_AI_UNITS = 500` cue nguồn để tinh
    chỉnh ranh giới theo chuỗi Token Harbor → Gemini, với thời gian chờ tối đa `MAX_AI_TIMEOUT_MS = 45` giây.
    Lỗi AI thì dùng kết quả theo quy tắc.
 6. Lưu video và đoạn. Trùng khóa thì trả `409`. Trả về chi tiết video (`getVideoDetail`).
@@ -494,9 +491,11 @@ Với mỗi segment có phụ đề tiếng Anh, người học có thể thu â
 
 ## 10. Giọng nói (Speech): nhận dạng và đọc
 
-**Route**: `POST /api/speech/transcribe` (cần đăng nhập, giới hạn 20 lần/phút, nhận audio thô),
-`POST /api/speech/synthesize` (cần đăng nhập, giới hạn 60 lần/phút, nhận `{ text, lang }`, trả MP3),
-`GET /api/speech/status`.
+- `GET /api/speech/status` và `GET /api/speech/models` trả thông tin công khai về cấu hình và mô hình.
+- `POST /api/speech/transcribe` và `POST /api/speech/practice` nhận audio thô,
+  cần đăng nhập và dùng chung giới hạn 20 lần/phút.
+- `POST /api/speech/synthesize` nhận `{ text, lang }` và trả MP3, cần đăng nhập và
+  có giới hạn 60 lần/phút.
 
 **Đọc (TTS)**: backend dùng thư viện `msedge-tts` để gọi giọng Microsoft Neural của dịch vụ đọc
 của Edge, không cần API key. Giọng: `en-US-AriaNeural` (Anh) và `vi-VN-HoaiMyNeural` (Việt).
@@ -506,7 +505,8 @@ cache clip trong bộ nhớ giới hạn 64 MB (xóa clip cũ nhất khi đầy)
 Backend giữ tối đa một kết nối rảnh cho mỗi giọng trong 20 giây để đọc các câu
 mới. Nếu kết nối dùng lại gặp lỗi, backend thử kết nối mới trong cùng thời hạn.
 Các câu khác nhau đến đồng thời có thể dùng kết nối riêng. [Số đo API đọc](backend/src/modules/ai/README.md#voice-output-latency)
-Bubble Bác Turbo hiện chữ ngay khi API trả lời. Bác Turbo, bài học và Sổ từ vựng
+Bubble Bác Turbo hiện bản nháp khi API gửi được từng phần và hiện toàn văn khi nhận kết quả cuối.
+Bác Turbo, bài học và Sổ từ vựng
 đều phát MP3 do Edge TTS tạo. Câu dài được chia thành các đoạn vừa giới hạn API.
 Web tải trước một đoạn khi đoạn đang phát còn tối đa hai giây. Bấm Dừng sẽ huỷ
 yêu cầu tải trước. Nếu tải trước lỗi, web tiếp tục luồng thử lại khi tới đoạn đó.
@@ -523,8 +523,7 @@ Luồng ở web (`components/ai/VoiceOrb.tsx`, `services/speechService.ts`):
    không được trình duyệt hỗ trợ hoặc kết nối lỗi, web gửi clip ghi âm qua
    `POST /api/speech/transcribe` với nhận diện ngôn ngữ tự động. Cả hai endpoint yêu cầu
    đăng nhập và có giới hạn 20 lần/phút mỗi người dùng.
-   Clip rỗng không được gửi đi. Nếu backend không sẵn sàng, web ẩn mic và chuyển sang ô nhập
-   chữ; không còn fallback sang Web Speech API của trình duyệt.
+   Web bỏ qua clip rỗng. Khi tính năng giọng nói chưa sẵn sàng, người học có thể mở ô nhập chữ.
    Benchmark dùng cùng một đoạn ghi âm để so sánh streaming và gửi clip.
    [Số đo từ lúc dừng mic đến lúc phát tiếng](backend/src/modules/ai/README.md#browser-recording-and-playback)
 3. Với đường ghi âm, backend nhận audio thô (`Content-Type` là MIME của clip, chấp nhận webm, ogg, mp4, mpeg,
@@ -545,7 +544,7 @@ Luồng ở web (`components/ai/VoiceOrb.tsx`, `services/speechService.ts`):
 5. Với câu nói, câu trả lời của buddy được đọc lại bằng giọng TTS, trừ khi người dùng tắt tiếng.
 
 Để đo độ trễ của bubble, xem các mục `buddy.transcript-ready`, `buddy.answer-api`,
-`buddy.text-ready` và `buddy.audio-ready` trong Performance Timeline của trình duyệt.
+`buddy.text-first`, `buddy.text-ready` và `buddy.audio-ready` trong Performance Timeline của trình duyệt.
 Backend ghi thời gian lấy ngữ cảnh, tạo phản hồi và lưu chat trong log `buddy_ask_timing`.
 
 Biến cần đặt: `ASSEMBLYAI_API_KEY`, `SPEECH_MODEL` (mặc định `assemblyai-stt-3-7`),
@@ -556,7 +555,7 @@ dùng cho nhận diện giọng nói nữa.
 **Luyện nói v1.** `POST /api/speech/practice?text=<câu mẫu>` nhận audio thô, yêu cầu
 đăng nhập và dùng cùng giới hạn 20 lần/phút với `/transcribe`. Phản hồi gồm `transcript`,
 `completeness` (tỉ lệ 0–1), các từ `matched` / `missing` / `different` và `pacing`
-(từ/phút và khoảng ngập ngừng). Backend lấy mốc thời gian từ `segments[].words` và đánh dấu
+(từ/phút và khoảng ngập ngừng). Backend lấy mốc thời gian từ `words` trong phản hồi AssemblyAI và đánh dấu
 khoảng ngập ngừng từ `PAUSE_THRESHOLD_SECONDS = 0.7` giữa hai từ liên tiếp. Nếu provider
 không có đủ mốc thời gian, `pacing` trả `null`. Người học bấm dừng mic thủ công.
 Recorder giữ giới hạn tối đa 30 giây cho một bản thu. Kết quả chỉ hiển thị trong lượt luyện
@@ -577,8 +576,8 @@ và phần luyện nói được ẩn trong demo.
    gần nhất (`trimTranslations`).
 
 ### Dịch tệp
-`POST /translate/file` nhận tệp qua multipart (`parseMultipartFile` trong `translations.routes.ts`), đọc nội dung văn bản rồi
-đi qua luồng dịch văn bản.
+`POST /api/translate/file` nhận một tệp `.txt` UTF-8 qua multipart, tối đa 20 KiB.
+Nội dung đi qua cùng luồng dịch văn bản.
 
 ---
 
@@ -601,27 +600,16 @@ Mỗi dòng có `avatar`, `frame_style` và `nameplate_style` để hiển thị
 - **Thống kê**: `/stats/overview`, `/stats/content`, `/stats/lessons`, `/stats/trend`,
   `/stats/inactive-users`.
 - **Nội dung học**: `/content` (cây nội dung), CRUD `/stages`, `/lessons`, `/questions`.
-- **Video**: CRUD `/videos`, từ vựng `/videos/:videoId/vocabulary`, sửa từ `/video-vocabulary/:vocabularyId`.
+- **Video**: CRUD `/videos`, phân đoạn `GET /videos/:videoId/segments`, xuất bản và thu hồi qua
+  `POST /videos/:videoId/publish` và `POST /videos/:videoId/unpublish`. Quản lý từ vựng qua
+  `/videos/:videoId/vocabulary` và `/video-vocabulary/:vocabularyId`.
 - **Cửa hàng**: CRUD `/shop-items`.
 - **Đấu trường**: CRUD `/battle-words`.
-- **Người dùng**: `/users`.
+- **Người dùng**: `GET /users` và `PATCH /users/:userId`.
 
 ---
 
-## 14. Ứng dụng mobile
-
-`mobile/app` dùng expo-router:
-- `(auth)`: đăng nhập, đăng ký.
-- `(tabs)`: **Lộ trình** (`index`), **Ranking**, **Học video** (`talk`), **Dịch** (`translate`),
-  **Cài đặt** (`settings`).
-- Màn riêng: `battle` (đấu trường qua socket), `lesson/[id]` (làm bài học).
-
-Mobile gọi cùng API như web. Trạng thái đăng nhập nằm trong `contexts/auth-context.tsx`; token
-lưu trong SecureStore, trên web là bộ nhớ tạm.
-
----
-
-## 15. Cấu hình đăng nhập mạng xã hội
+## 14. Cấu hình đăng nhập mạng xã hội
 
 ```env
 GOOGLE_CLIENT_ID=

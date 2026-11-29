@@ -21,6 +21,7 @@ export interface LessonRow extends RowDataPacket {
   title: string;
   topic: string;
   sort_order: number;
+  question_count: number;
   created_at: Date;
 }
 

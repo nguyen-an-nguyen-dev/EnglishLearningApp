@@ -39,10 +39,6 @@ import { isDuplicateKeyError } from '../../utils/db-errors';
 export const DEFAULT_SHARED_TOPIC = 'Thư viện chung';
 export const SHARED_VIDEO_XP = 20;
 
-function isRoadmapStage(code: string): boolean {
-  return /^stage-[1-6]$/.test(code);
-}
-
 function mapLesson(row: AdminLessonRow): AdminLessonSummary {
   return {
     id: row.id,
@@ -187,7 +183,7 @@ export async function updateStage(stageId: number, patch: StagePatch): Promise<A
 export async function deleteStage(stageId: number): Promise<void> {
   const existing = await repo.getStageRow(stageId);
   if (!existing) throw new HttpError(404, 'Stage not found.');
-  if (isRoadmapStage(existing.code)) {
+  if (repo.isRoadmapStage(existing.code)) {
     throw new HttpError(409, 'Đây là một trong sáu chặng cố định của lộ trình.', ['FIXED_ROADMAP_STAGES']);
   }
   const lessonCount = await repo.countLessonsByStage(stageId);
@@ -206,25 +202,14 @@ export async function moveStage(stageId: number, direction: MoveDirection): Prom
   if (!moved) throw new HttpError(404, 'Stage not found.');
 }
 
-async function requireLessonStage(stageId: number): Promise<void> {
-  const stage = await repo.getStageRow(stageId);
-  if (!stage) throw new HttpError(404, 'Stage not found.');
-  if (!isRoadmapStage(stage.code)) {
-    throw new HttpError(409, 'Chọn một trong sáu chặng của lộ trình cho bài học này.', ['FIXED_ROADMAP_STAGES']);
-  }
-}
-
 export async function createLesson(input: LessonInput): Promise<AdminLessonSummary> {
-  await requireLessonStage(input.stageId);
   const code = nextAvailableCode(input.title, new Set(await repo.listLessonCodes()), 'bai');
-  const sortOrder = await repo.nextLessonSortOrder(input.stageId);
   try {
     const lessonId = await repo.insertLesson({
       stageId: input.stageId,
       code,
       title: input.title,
       topic: input.topic,
-      sortOrder,
     });
     const row = await repo.getLessonRow(lessonId);
     if (!row) throw new HttpError(500, 'Created lesson could not be loaded.');
@@ -236,21 +221,8 @@ export async function createLesson(input: LessonInput): Promise<AdminLessonSumma
 }
 
 export async function updateLesson(lessonId: number, patch: LessonPatch): Promise<AdminLessonSummary> {
-  const existing = await repo.getLessonRow(lessonId);
-  if (!existing) throw new HttpError(404, 'Lesson not found.');
-
-  let sortOrder: number | undefined;
-  if (patch.stageId !== undefined && patch.stageId !== Number(existing.stage_id)) {
-    await requireLessonStage(patch.stageId);
-    sortOrder = await repo.nextLessonSortOrder(patch.stageId);
-  }
-
-  await repo.updateLesson(lessonId, {
-    title: patch.title,
-    topic: patch.topic,
-    stageId: patch.stageId,
-    sortOrder,
-  });
+  const updated = await repo.updateLesson(lessonId, patch);
+  if (!updated) throw new HttpError(404, 'Lesson not found.');
   const row = await repo.getLessonRow(lessonId);
   if (!row) throw new HttpError(404, 'Lesson not found.');
   return mapLesson(row);
@@ -274,9 +246,6 @@ export async function getQuestion(questionId: number): Promise<AdminQuestion> {
 }
 
 export async function createQuestion(lessonId: number, input: QuestionInput): Promise<AdminQuestion> {
-  const lesson = await repo.getLessonRow(lessonId);
-  if (!lesson) throw new HttpError(404, 'Lesson not found.');
-  const sortOrder = await repo.nextQuestionSortOrder(lessonId);
   const questionId = await repo.insertQuestionTx(lessonId, {
     questionText: input.questionText,
     questionType: input.questionType,
@@ -284,7 +253,6 @@ export async function createQuestion(lessonId: number, input: QuestionInput): Pr
     audioUrl: input.audioUrl,
     wordBank: input.wordBank,
     difficulty: input.difficulty,
-    sortOrder,
     answers: input.answers,
   });
   return getQuestion(questionId);

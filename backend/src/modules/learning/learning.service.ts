@@ -3,6 +3,7 @@ import { MAX_TRANSCRIPT_CHARS } from '../speech/speech.validation';
 import { HttpError } from '../../middleware/error-handler';
 import { env } from '../../config/env';
 import { enqueue as enqueueReviewItem } from '../analytics/review.repository';
+import { normalizeEnglishText } from '../../utils/english-text';
 import * as repo from './learning.repository';
 import * as gamificationRepo from '../gamification/gamification.repository';
 import { levelForXp } from '../gamification/gamification.levels';
@@ -114,14 +115,13 @@ export async function getLessonsByStage(
   if (!stage) throw new HttpError(404, 'Stage not found.');
 
   const [lessonRows, states] = await Promise.all([
-    repo.getLessonsByStage(stageId),
+    repo.getPlayableLessons(stageId),
     loadLessonStates(userId),
   ]);
 
   const lessons: Lesson[] = [];
   for (const l of lessonRows) {
     const state = states.get(l.id) ?? { status: 'locked' as const, score: null };
-    const totalQ = await repo.countQuestionsByLesson(l.id);
 
     lessons.push({
       id: l.id,
@@ -131,7 +131,7 @@ export async function getLessonsByStage(
       topic: l.topic,
       sort_order: l.sort_order,
       state,
-      total_questions: totalQ,
+      total_questions: Number(l.question_count),
     });
   }
 
@@ -145,7 +145,6 @@ export async function getLessonDetail(lessonId: number, userId: number): Promise
   const states = await loadLessonStates(userId);
 
   const state = states.get(lessonId) ?? { status: 'locked' as const, score: null };
-  const totalQ = await repo.countQuestionsByLesson(lessonId);
 
   return {
     id: lessonRow.id,
@@ -155,7 +154,7 @@ export async function getLessonDetail(lessonId: number, userId: number): Promise
     topic: lessonRow.topic,
     sort_order: lessonRow.sort_order,
     state,
-    total_questions: totalQ,
+    total_questions: Number(lessonRow.question_count),
   };
 }
 
@@ -248,9 +247,9 @@ export interface UserProgressResponse {
 }
 
 export async function getUserProgress(userId: number): Promise<UserProgressResponse> {
-  const [stageRows, orderedIds, progressRows, balance] = await Promise.all([
+  const [stageRows, lessonRows, progressRows, balance] = await Promise.all([
     repo.getAllStages(),
-    repo.getOrderedLessonIds(),
+    repo.getPlayableLessons(),
     repo.getUserProgress(userId),
     fetchBalance(userId),
   ]);
@@ -258,33 +257,28 @@ export async function getUserProgress(userId: number): Promise<UserProgressRespo
   const completedIds = new Set(
     progressRows.filter(isPerfectlyCompleted).map((p) => p.lesson_id),
   );
-  const states = buildLessonStates(orderedIds, completedIds);
+  const states = buildLessonStates(lessonRows.map((row) => row.id), completedIds);
 
   const totalXp = Number(balance?.xp ?? 0);
 
-  const stages: StageWithLessons[] = [];
-
-  for (const stage of stageRows) {
-    const lessonRows = await repo.getLessonsByStage(stage.id);
-    const lessons: Lesson[] = [];
-
-    for (const l of lessonRows) {
-      const state = states.get(l.id) ?? { status: 'locked' as const, score: null };
-      const totalQ = await repo.countQuestionsByLesson(l.id);
-
-      lessons.push({
-        id: l.id,
-        stage_id: l.stage_id,
-        code: l.code,
-        title: l.title,
-        topic: l.topic,
-        sort_order: l.sort_order,
-        state,
-        total_questions: totalQ,
-      });
-    }
-
-    stages.push({
+  const lessonsByStage = new Map<number, Lesson[]>();
+  for (const row of lessonRows) {
+    const lessons = lessonsByStage.get(row.stage_id) ?? [];
+    lessons.push({
+      id: row.id,
+      stage_id: row.stage_id,
+      code: row.code,
+      title: row.title,
+      topic: row.topic,
+      sort_order: row.sort_order,
+      state: states.get(row.id) ?? { status: 'locked', score: null },
+      total_questions: Number(row.question_count),
+    });
+    lessonsByStage.set(row.stage_id, lessons);
+  }
+  const stages: StageWithLessons[] = stageRows.map((stage) => {
+    const lessons = lessonsByStage.get(stage.id) ?? [];
+    return {
       id: stage.id,
       code: stage.code,
       title: stage.title,
@@ -292,11 +286,11 @@ export async function getUserProgress(userId: number): Promise<UserProgressRespo
       theme_key: stage.theme_key,
       accent_color: stage.accent_color,
       sort_order: stage.sort_order,
-      lesson_count: Number(stage.lesson_count),
-      question_count: Number(stage.question_count),
+      lesson_count: lessons.length,
+      question_count: lessons.reduce((total, lesson) => total + lesson.total_questions, 0),
       lessons,
-    });
-  }
+    };
+  });
 
   return {
     completed_lesson_ids: Array.from(completedIds),
@@ -309,7 +303,9 @@ export async function getUserProgress(userId: number): Promise<UserProgressRespo
 }
 
 function normalizeAnswer(text: string): string {
-  return text.toLowerCase().trim().replace(/\s+/g, ' ').replace(/[.,!?;:'"]/g, '');
+  // Contractions compare equal to their expanded form ("I'm" == "I am") and
+  // case, punctuation and stray spaces never count against the learner.
+  return normalizeEnglishText(text);
 }
 
 // For MCQ the submitted value is the answer_id as string; for text types it is a

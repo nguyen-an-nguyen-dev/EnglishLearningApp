@@ -12,6 +12,7 @@ import {
   lessonY,
   markerSide,
   roadCenterX,
+  roadmapYAfterUpdate,
   stageBand,
   stageHeightFor,
 } from './roadmap.ts'
@@ -169,6 +170,18 @@ describe('Roadmap data', () => {
       stageBand(before, 1).top + (after.bands[0].height - before.bands[0].height),
       'stage 2 starts lower by exactly the growth of stage 1',
     )
+    const centerInLaterStage = before.bands[4].top + 170
+    assert.equal(roadmapYAfterUpdate(before, after, centerInLaterStage), after.bands[4].top + 170)
+  })
+
+  test('keeps the visible stage when the order changes at the same overall height', () => {
+    const raw = makeStages()
+    const before = buildRoadmapGeometry(buildRoadmap(raw))
+    raw[0].sort_order = 3
+    raw[2].sort_order = 1
+    const after = buildRoadmapGeometry(buildRoadmap(raw))
+    assert.equal(before.height, after.height)
+    assert.equal(roadmapYAfterUpdate(before, after, before.bands[0].top + 125), after.bands[2].top + 125)
   })
 
   test('alternates the road and marker sides so the route snakes down the map', () => {

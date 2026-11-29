@@ -956,6 +956,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 
 .roadmap-scroll {
   overflow-x: auto;
+  overflow-anchor: none;
   border-radius: 20px;
   background: var(--paper);
   box-shadow: var(--shadow-float);

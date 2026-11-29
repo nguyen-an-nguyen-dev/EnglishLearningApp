@@ -95,7 +95,7 @@ export async function recordAnswer(
   await pool.execute(
     `INSERT INTO match_answers
        (match_id, user_id, question_id, word_id, round, answer_text, is_correct, response_time_ms)
-     VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, NULL, (SELECT id FROM battle_words WHERE id = ?), ?, ?, ?, ?)`,
     [matchId, userId, wordId, round, answer, isCorrect, responseTimeMs],
   );
 }

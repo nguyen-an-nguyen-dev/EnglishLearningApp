@@ -49,3 +49,64 @@
 .speaking-words .is-missing { border: 1px dashed currentColor; color: var(--ink); }
 .speaking-words .is-different { background: #ffded8; color: #721e23; }
 .speaking-pauses { margin-block: 4px; padding-inline-start: 20px; }
+
+/* ---------- lesson screen: big record disc ---------- */
+.speaking-sample {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  border: 3px solid var(--lp-ink, var(--ink));
+  border-radius: 14px;
+  background: var(--lp-paper, var(--paper));
+  color: var(--lp-text, var(--ink));
+  box-shadow: 0 4px 0 var(--lp-ink, var(--ink));
+  font: 800 16px "Baloo 2", var(--font-sans);
+  cursor: pointer;
+  transition: transform 120ms ease-out, box-shadow 120ms ease-out;
+}
+.speaking-sample:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 var(--lp-ink, var(--ink)); }
+.speaking-sample:disabled { opacity: .6; cursor: default; }
+.speaking-sample:focus-visible { outline: 3px solid var(--lp-accent, var(--brand-500)); outline-offset: 3px; }
+
+.speaking-practice.is-disc { gap: 12px; }
+.speaking-disc {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--lp-text, var(--ink));
+  text-align: left;
+  cursor: pointer;
+}
+.speaking-disc-icon {
+  display: grid;
+  flex: none;
+  width: clamp(64px, 12vw, 84px);
+  height: clamp(64px, 12vw, 84px);
+  place-items: center;
+  border: 3px solid var(--lp-ink, var(--ink));
+  border-radius: 50%;
+  background: var(--lp-no-fill, #ff5a5f);
+  color: #14203a;
+  box-shadow: 0 5px 0 var(--lp-ink, var(--ink));
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+.speaking-disc:active:not(:disabled) .speaking-disc-icon { transform: translateY(3px); box-shadow: 0 2px 0 var(--lp-ink, var(--ink)); }
+.speaking-disc[aria-pressed='true'] .speaking-disc-icon {
+  background: var(--lp-amber, #ffd23f);
+  animation: speaking-disc-pulse 1.2s ease-in-out infinite;
+}
+.speaking-disc:disabled { cursor: default; }
+.speaking-disc:disabled .speaking-disc-icon { opacity: .6; }
+.speaking-disc:focus-visible { outline: 3px solid var(--lp-accent, var(--brand-500)); outline-offset: 4px; border-radius: 999px; }
+.speaking-disc-copy { display: flex; flex-direction: column; gap: 2px; }
+.speaking-disc-copy b { font-size: 19px; }
+.speaking-disc-copy span { color: var(--lp-muted, var(--muted)); font-size: 13px; font-weight: 600; }
+
+@keyframes speaking-disc-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}

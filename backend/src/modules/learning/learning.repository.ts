@@ -10,6 +10,8 @@ import {
 import { levelForXp } from '../gamification/gamification.levels';
 import { REWARDS } from '../gamification/gamification.rewards';
 import type { LedgerEntry } from '../gamification/gamification.types';
+import { HttpError } from '../../middleware/error-handler';
+import { playableLesson } from './lesson-visibility';
 import type {
   AnswerRow,
   LessonRow,
@@ -18,13 +20,16 @@ import type {
   StageRow,
 } from './learning.types';
 
+const lessonSelect = `l.id, l.stage_id, l.code, l.title, l.topic, l.sort_order,
+  (SELECT COUNT(*) FROM questions q WHERE q.lesson_id = l.id) AS question_count`;
+
 export async function getAllStages(): Promise<StageRow[]> {
   const [rows] = await pool.execute<StageRow[]>(
     `SELECT s.id, s.code, s.title, s.description, s.theme_key, s.accent_color, s.sort_order,
-            (SELECT COUNT(*) FROM lessons l WHERE l.stage_id = s.id) AS lesson_count,
+            (SELECT COUNT(*) FROM lessons l WHERE l.stage_id = s.id AND ${playableLesson}) AS lesson_count,
             (SELECT COUNT(*) FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.stage_id = s.id) AS question_count
      FROM stages s
-     ORDER BY s.sort_order ASC`,
+     ORDER BY s.sort_order ASC, s.id ASC`,
   );
   return rows;
 }
@@ -32,7 +37,7 @@ export async function getAllStages(): Promise<StageRow[]> {
 export async function getStageById(stageId: number): Promise<StageRow | undefined> {
   const [rows] = await pool.execute<StageRow[]>(
     `SELECT s.id, s.code, s.title, s.description, s.theme_key, s.accent_color, s.sort_order,
-            (SELECT COUNT(*) FROM lessons l WHERE l.stage_id = s.id) AS lesson_count,
+            (SELECT COUNT(*) FROM lessons l WHERE l.stage_id = s.id AND ${playableLesson}) AS lesson_count,
             (SELECT COUNT(*) FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.stage_id = s.id) AS question_count
      FROM stages s
      WHERE s.id = ? LIMIT 1`,
@@ -41,10 +46,12 @@ export async function getStageById(stageId: number): Promise<StageRow | undefine
   return rows[0];
 }
 
-export async function getLessonsByStage(stageId: number): Promise<LessonRow[]> {
+export async function getPlayableLessons(stageId?: number): Promise<LessonRow[]> {
   const [rows] = await pool.execute<LessonRow[]>(
-    'SELECT id, stage_id, code, title, topic, sort_order FROM lessons WHERE stage_id = ? ORDER BY sort_order ASC',
-    [stageId],
+    `SELECT ${lessonSelect} FROM lessons l JOIN stages s ON s.id = l.stage_id
+     WHERE ${playableLesson} ${stageId === undefined ? '' : 'AND l.stage_id = ?'}
+     ORDER BY s.sort_order, s.id, l.sort_order, l.id`,
+    stageId === undefined ? [] : [stageId],
   );
   return rows;
 }
@@ -62,14 +69,15 @@ export async function getOrderedLessonIds(): Promise<number[]> {
     `SELECT l.id
      FROM lessons l
      JOIN stages s ON s.id = l.stage_id
-     ORDER BY s.sort_order ASC, l.sort_order ASC, l.id ASC`,
+     WHERE ${playableLesson}
+     ORDER BY s.sort_order, s.id, l.sort_order, l.id`,
   );
   return rows.map((row) => Number(row.id));
 }
 
 export async function getLessonById(lessonId: number): Promise<LessonRow | undefined> {
   const [rows] = await pool.execute<LessonRow[]>(
-    'SELECT id, stage_id, code, title, topic, sort_order FROM lessons WHERE id = ? LIMIT 1',
+    `SELECT ${lessonSelect} FROM lessons l WHERE l.id = ? AND ${playableLesson} LIMIT 1`,
     [lessonId],
   );
   return rows[0];
@@ -93,17 +101,6 @@ export async function getAnswersByQuestions(questionIds: number[]): Promise<Answ
     questionIds,
   );
   return rows;
-}
-
-export async function countQuestionsByLesson(lessonId: number): Promise<number> {
-  interface CountRow extends RowDataPacket {
-    cnt: number;
-  }
-  const [rows] = await pool.execute<CountRow[]>(
-    'SELECT COUNT(*) AS cnt FROM questions WHERE lesson_id = ?',
-    [lessonId],
-  );
-  return rows[0]?.cnt ?? 0;
 }
 
 export async function recordAnswerAttempt(
@@ -169,6 +166,13 @@ export async function completeLesson(
     if (!userRows[0]) throw new Error('User not found while completing lesson.');
     const levelBefore = levelForXp(Number(userRows[0].xp));
 
+    const [[lesson]] = await connection.execute<Array<RowDataPacket & { stage_id: number }>>(
+      `SELECT l.stage_id FROM lessons l WHERE l.id = ? AND ${playableLesson} FOR UPDATE`,
+      [lessonId],
+    );
+    if (!lesson) throw new HttpError(404, 'Lesson not found.');
+    const stageId = Number(lesson.stage_id);
+
     const [progressRows] = await connection.execute<ProgressRow[]>(
       `SELECT id, status, attempts FROM progress WHERE user_id = ? AND lesson_id = ? LIMIT 1 FOR UPDATE`,
       [userId, lessonId],
@@ -199,12 +203,6 @@ export async function completeLesson(
     // 2. The first completion pays the full lesson reward. A replay pays half
     //    XP only, keyed by lesson + attempt; RC, RP and the stage bonus stay
     //    one-time. Every currency still goes through the ledger.
-    const [stageRows] = await connection.execute<Array<RowDataPacket & { stage_id: number }>>(
-      'SELECT stage_id FROM lessons WHERE id = ? LIMIT 1',
-      [lessonId],
-    );
-    const stageId = Number(stageRows[0]?.stage_id ?? 0);
-
     const lessonRewards: LedgerEntry[] = isFirstCompletion
       ? [
           { currency: 'xp', amount: REWARDS.lessonXp, sourceType: 'lesson', sourceId: String(lessonId) },
@@ -229,7 +227,7 @@ export async function completeLesson(
               COALESCE(SUM(p.status = 'completed' AND p.score = 100), 0) AS done
        FROM lessons l
        LEFT JOIN progress p ON p.lesson_id = l.id AND p.user_id = ?
-       WHERE l.stage_id = ?`,
+       WHERE l.stage_id = ? AND ${playableLesson}`,
       [userId, stageId],
     );
     const stageTotal = Number(stageProgress[0]?.total ?? 0);

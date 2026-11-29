@@ -1,5 +1,6 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { pool } from '../../db/pool';
+import { playableLesson } from '../learning/lesson-visibility';
 import { LEAGUE_TIERS, leagueTierQueryValues, normalizeLeagueTier } from './gamification.types';
 import type {
   ActivityKind,
@@ -507,25 +508,40 @@ export async function getRacePoints(seasonId: number, userId: number): Promise<n
   return Number(rows[0]?.race_points ?? 0);
 }
 
-export async function listShopItems(): Promise<ShopItemRow[]> {
+const itemColumns = `id, code, name, description, slot, rarity, price, unlock_type, unlock_value,
+  visual_key, style_json, booster_kind, booster_charges, booster_duration_minutes, sort_order`;
+
+export async function listShopItems(userId: number): Promise<ShopItemRow[]> {
   const [rows] = await pool.execute<ShopItemRow[]>(
-    `SELECT id, code, name, description, slot, rarity, price, unlock_type, unlock_value,
-            visual_key, style_json, booster_kind, booster_charges, booster_duration_minutes,
-            sort_order
-     FROM shop_items WHERE active = 1 ORDER BY sort_order ASC, id ASC`,
+    `SELECT ${itemColumns} FROM shop_items s
+     WHERE s.active = 1 OR (s.slot <> 'booster' AND EXISTS (
+       SELECT 1 FROM user_inventory i WHERE i.user_id = ? AND i.item_id = s.id
+     ))
+     ORDER BY s.sort_order, s.id`,
+    [userId],
   );
   return rows;
 }
 
-export async function getShopItem(itemId: number): Promise<ShopItemRow | undefined> {
-  const [rows] = await pool.execute<ShopItemRow[]>(
-    `SELECT id, code, name, description, slot, rarity, price, unlock_type, unlock_value,
-            visual_key, style_json, booster_kind, booster_charges, booster_duration_minutes,
-            sort_order
-     FROM shop_items WHERE id = ? AND active = 1 LIMIT 1`,
+export async function getShopItem(
+  connection: PoolConnection,
+  itemId: number,
+  activeOnly = true,
+): Promise<ShopItemRow | undefined> {
+  const [rows] = await connection.execute<ShopItemRow[]>(
+    `SELECT ${itemColumns} FROM shop_items WHERE id = ?
+       ${activeOnly ? 'AND active = 1' : ''} LOCK IN SHARE MODE`,
     [itemId],
   );
   return rows[0];
+}
+
+export async function lockEconomyUser(connection: PoolConnection, userId: number) {
+  const [[user]] = await connection.execute<Array<RowDataPacket & { coins: number; xp: number }>>(
+    'SELECT coins, xp FROM users WHERE id = ? FOR UPDATE',
+    [userId],
+  );
+  return user;
 }
 
 export async function findShopItemByCode(
@@ -576,10 +592,10 @@ interface BoosterRow extends RowDataPacket {
   expires_at: Date | null;
 }
 
-export async function listBoosters(userId: number): Promise<BoosterRow[]> {
+export async function listBoosters(userId: number, executor: Executor = pool): Promise<BoosterRow[]> {
   // `kind` lives on user_boosters, not on the catalog: two catalog rows can
   // grant the same effect (the starter bundle grants shields + an XP card).
-  const [rows] = await pool.execute<BoosterRow[]>(
+  const [rows] = await executor.execute<BoosterRow[]>(
     `SELECT ub.item_id, ub.kind, ub.charges, ub.expires_at
      FROM user_boosters ub
      WHERE ub.user_id = ?
@@ -694,20 +710,21 @@ export async function hasActiveXpBoost(executor: Executor, userId: number): Prom
   return rows.length > 0;
 }
 
-export async function getUserBadgeCodes(userId: number): Promise<string[]> {
-  const [rows] = await pool.execute<Array<RowDataPacket & { code: string }>>(
+export async function getUserBadgeCodes(userId: number, executor: Executor = pool): Promise<string[]> {
+  const [rows] = await executor.execute<Array<RowDataPacket & { code: string }>>(
     `SELECT b.code FROM user_badges ub JOIN badges b ON b.id = ub.badge_id WHERE ub.user_id = ?`,
     [userId],
   );
   return rows.map((row) => String(row.code));
 }
 
-export async function countCompletedStages(userId: number): Promise<number> {
-  const [rows] = await pool.execute<Array<RowDataPacket & { total: number }>>(
+export async function countCompletedStages(userId: number, executor: Executor = pool): Promise<number> {
+  const [rows] = await executor.execute<Array<RowDataPacket & { total: number }>>(
     `SELECT COUNT(*) AS total FROM (
        SELECT s.id FROM stages s
        JOIN lessons l ON l.stage_id = s.id
        LEFT JOIN progress p ON p.lesson_id = l.id AND p.user_id = ? AND p.status = 'completed' AND p.score = 100
+       WHERE ${playableLesson}
        GROUP BY s.id
        HAVING COUNT(l.id) > 0 AND COUNT(p.id) = COUNT(l.id)
      ) completed_stages`,
@@ -747,6 +764,16 @@ export async function equipItem(
      ON DUPLICATE KEY UPDATE item_id = VALUES(item_id), updated_at = CURRENT_TIMESTAMP`,
     [userId, slot, itemId],
   );
+}
+
+export async function getDefaultCosmetic(connection: PoolConnection, slot: string) {
+  const [[item]] = await connection.execute<ShopItemRow[]>(
+    `SELECT ${itemColumns} FROM shop_items
+     WHERE slot = ? AND unlock_type = 'default' AND active = 1
+     ORDER BY (code = ?) DESC, sort_order, id LIMIT 1 LOCK IN SHARE MODE`,
+    [slot, `${slot}_default`],
+  );
+  return item;
 }
 
 export async function getEquipmentItems(userId: number): Promise<EquipmentView> {

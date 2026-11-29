@@ -139,3 +139,33 @@ test('nothing is unlocked once the whole curriculum is complete', () => {
     ['completed', 'completed', 'completed', 'completed'],
   );
 });
+
+
+test('typed answers accept contracted and expanded forms of the same sentence', () => {
+  const check = (expected: string, answer: string) => isAnswerCorrect(
+    { id: 3, question_type: 'listening' },
+    { questionId: 3, answer },
+    [{ id: 1, question_id: 3, answer_text: expected, is_correct: 1 }],
+  );
+
+  assert.equal(check("I'm a duck.", 'I am a duck'), true);
+  assert.equal(check('I am a duck.', "Im a duck"), true);
+  assert.equal(check("I've got it.", 'I have got it.'), true);
+  assert.equal(check("I don't know.", 'I do not know'), true);
+  assert.equal(check("I can't go.", 'I cannot go'), true);
+  assert.equal(check("It's my book.", 'it is MY book!'), true);
+  assert.equal(check("I'm a duck.", 'I am a goose'), false);
+});
+
+test('read-aloud grading treats a contraction and its expansion as the same words', () => {
+  const check = (expected: string, answer: string) => isAnswerCorrect(
+    { id: 4, question_type: 'speaking' },
+    { questionId: 4, answer },
+    [{ id: 1, question_id: 4, answer_text: expected, is_correct: 1 }],
+  );
+
+  assert.equal(check("I'm a duck.", 'I am a duck'), true);
+  assert.equal(check("I'm a duck.", 'Im a duck'), true);
+  assert.equal(check("I've got a pen.", 'I have got a pen'), true);
+  assert.equal(check("I'm a duck.", 'I am a goose'), false);
+});

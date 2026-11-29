@@ -61,9 +61,12 @@ adminRouter.post('/videos/:videoId/vocabulary', catalog.createVideoVocabulary);
 adminRouter.patch('/video-vocabulary/:vocabularyId', catalog.updateVideoVocabulary);
 adminRouter.delete('/video-vocabulary/:vocabularyId', catalog.deleteVideoVocabulary);
 
-// Learner account management (progression only; passwords/emails stay private)
+// Learner account management
 adminRouter.get('/users', users.listUsers);
 adminRouter.patch('/users/:userId', users.updateUser);
+adminRouter.get('/users/:userId/inventory', users.listInventory);
+adminRouter.put('/users/:userId/inventory/:itemId', users.saveInventoryItem);
+adminRouter.delete('/users/:userId/inventory/:itemId', users.removeInventoryItem);
 
 // Statistics (admin console)
 adminRouter.get('/stats/overview', controller.getStatsOverview);

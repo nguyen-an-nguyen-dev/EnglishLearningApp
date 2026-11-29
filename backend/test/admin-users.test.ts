@@ -25,6 +25,7 @@ let learnerToken: string;
 let adminId: number;
 let learnerId: number;
 const createdEmails: string[] = [];
+const createdShopIds: number[] = [];
 
 async function registerUser(name: string): Promise<{ id: number; token: string; email: string }> {
   const email = `users-${randomUUID()}@example.test`;
@@ -98,6 +99,9 @@ before(async () => {
 after(async () => {
   for (const email of createdEmails) {
     await testPool.execute('DELETE FROM users WHERE email = ?', [email]);
+  }
+  for (const itemId of createdShopIds) {
+    await testPool.execute('DELETE FROM shop_items WHERE id = ?', [itemId]);
   }
   if (server?.listening) {
     await new Promise<void>((resolve, reject) => {
@@ -216,4 +220,76 @@ test('user management rejects password edits and self-demotion', async () => {
   );
   assert.equal(search.status, 200);
   assert.deepEqual(search.body.data!.users.map((entry) => entry.id), [learnerId]);
+});
+
+test('admin manages player equipment and consumables without changing the player balance', async () => {
+  type Inventory = { items: Array<{
+    id: number; owned: boolean; equipped: boolean; charges: number; expires_at: string | null;
+  }> };
+  type Shop = { items: Array<{ id: number; owned: boolean; equipped: boolean }>; coins: number };
+  const inventoryUrl = `/api/admin/users/${learnerId}/inventory`;
+  const itemUrl = (id: number) => `${inventoryUrl}/${id}`;
+  const write = (id: number, body: object) => call(itemUrl(id), adminToken, { method: 'PUT', body });
+  const remove = (id: number) => call(itemUrl(id), adminToken, { method: 'DELETE' });
+  const inventory = async () => {
+    const response = await call<Inventory>(inventoryUrl, adminToken);
+    assert.equal(response.status, 200);
+    return response.body.data!.items;
+  };
+  assert.equal((await call(inventoryUrl, learnerToken)).status, 403);
+  assert.equal((await call('/api/admin/users/999999999/inventory', adminToken)).status, 404);
+  const initial = await call<Shop>('/api/shop', learnerToken);
+  assert.equal(initial.status, 200);
+
+  const created = await call<{ item: { id: number } }>('/api/admin/shop-items', adminToken, {
+    method: 'POST',
+    body: {
+      name: 'QA collector frame', description: 'Awarded by an administrator.',
+      slot: 'frame', rarity: 'rare', price: 125, unlock_type: 'level',
+      unlock_value: '20', visual_key: 'frame_plain', active: true,
+    },
+  });
+  assert.equal(created.status, 201);
+  const { id } = created.body.data!.item;
+  createdShopIds.push(id);
+  assert.equal((await write(id, { equipped: true })).status, 200);
+  assert.equal((await write(id, { equipped: true })).status, 200);
+  assert.equal((await inventory()).find((item) => item.id === id)?.equipped, true);
+
+  const globalDelete = await call(`/api/admin/shop-items/${id}`, adminToken, { method: 'DELETE' });
+  assert.equal(globalDelete.status, 409);
+  assert.ok(globalDelete.body.errors?.includes('SHOP_ITEM_IN_USE'));
+  assert.equal((await call(`/api/admin/shop-items/${id}`, adminToken, {
+    method: 'PATCH', body: { active: false },
+  })).status, 200);
+  const heldShop = await call<Shop>('/api/shop', learnerToken);
+  assert.ok(heldShop.body.data?.items.some((item) => item.id === id && item.owned && item.equipped));
+  assert.equal((await call(`/api/shop/items/${id}/purchase`, learnerToken, { method: 'POST' })).status, 404);
+
+  assert.equal((await write(id, { equipped: false })).status, 200);
+  assert.equal((await inventory()).find((item) => item.id === id)?.equipped, false);
+  assert.equal((await call(`/api/shop/items/${id}/equip`, learnerToken, { method: 'POST' })).status, 200);
+  assert.equal((await remove(id)).status, 200);
+  const afterRevoke = await call<Shop>('/api/shop', learnerToken);
+  assert.equal(afterRevoke.body.data!.items.some((item) => item.id === id), false);
+  assert.ok(afterRevoke.body.data!.items.some((item) => item.equipped && item.id !== id));
+
+  const [[charged]] = await testPool.execute<Array<RowDataPacket & { id: number }>>(
+    "SELECT id FROM shop_items WHERE code = 'booster_streak_shield'",
+  );
+  const [[timed]] = await testPool.execute<Array<RowDataPacket & { id: number }>>(
+    "SELECT id FROM shop_items WHERE code = 'booster_xp2'",
+  );
+  assert.equal((await write(charged.id, { charges: 0 })).status, 422);
+  assert.equal((await write(charged.id, { charges: 4 })).status, 200);
+  assert.equal((await write(charged.id, { charges: 2 })).status, 200);
+  assert.equal((await inventory()).find((item) => item.id === charged.id)?.charges, 2);
+  assert.equal((await remove(charged.id)).status, 200);
+  assert.equal((await inventory()).find((item) => item.id === charged.id)?.owned, false);
+  const expiresAt = new Date(Math.floor(Date.now() / 1000) * 1000 + 1_800_000).toISOString();
+  assert.equal((await write(timed.id, { expires_at: expiresAt })).status, 200);
+  assert.equal((await inventory()).find((item) => item.id === timed.id)?.expires_at, expiresAt);
+  assert.equal((await remove(timed.id)).status, 200);
+  const balance = await call<Shop>('/api/shop', learnerToken);
+  assert.equal(balance.body.data!.coins, initial.body.data!.coins);
 });
