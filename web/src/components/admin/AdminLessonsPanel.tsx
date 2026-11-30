@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   ArrowClockwise,
@@ -18,6 +18,7 @@ import {
 } from '@phosphor-icons/react'
 import { useI18n } from '../../i18n'
 import { useLearning } from '../../context/LearningContext'
+import { ApiError } from '../../services/apiClient'
 import {
   createLessonApi,
   createQuestionApi,
@@ -35,6 +36,7 @@ import {
 } from '../../services/adminService'
 import type {
   AdminDifficulty,
+  AdminLessonSummary,
   AdminQuestion,
   AdminQuestionType,
   AdminStage,
@@ -55,6 +57,7 @@ import {
 } from '../../utils/adminForm'
 import { AdminDialog } from './AdminDialog'
 import { AdminSkeleton } from './AdminSkeleton'
+import { useAdminConfirm } from './useAdminConfirm'
 
 type StageDraft = {
   id: number
@@ -64,12 +67,10 @@ type StageDraft = {
 }
 
 type LessonDraft = {
-  mode: 'create' | 'edit'
-  id?: number
-  stageId: number | null
+  stageId: number
   title: string
   topic: string
-}
+} & ({ mode: 'create' } | { mode: 'edit'; id: number; originalStageId: number })
 
 type QuestionDraftState = {
   mode: 'create' | 'edit'
@@ -95,11 +96,14 @@ function isRoadmapStage(stage: AdminStage): boolean {
 }
 
 export function AdminLessonsPanel() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
+  const vi = lang === 'vi'
   const { refresh } = useLearning()
+  const { confirm, confirmation } = useAdminConfirm()
 
   const [stages, setStages] = useState<AdminStage[]>([])
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [stageId, setStageId] = useState<number | null>(null)
@@ -110,12 +114,15 @@ export function AdminLessonsPanel() {
   const [questionReloadKey, setQuestionReloadKey] = useState(0)
 
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [saving, setBusy] = useState(false)
+  const busy = saving || refreshing
 
   const [stageDraft, setStageDraft] = useState<StageDraft | null>(null)
   const [lessonDraft, setLessonDraft] = useState<LessonDraft | null>(null)
   const [questionDraft, setQuestionDraft] = useState<QuestionDraftState | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  const lessonColumn = useRef<HTMLElement>(null)
+  const questionColumn = useRef<HTMLElement>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -124,13 +131,15 @@ export function AdminLessonsPanel() {
         if (cancelled) return
         setStages(loaded)
         setLoading(false)
+        setRefreshing(false)
         setLoadError(null)
-        setStageId((current) => current ?? loaded[0]?.id ?? null)
+        setStageId((current) => loaded.some((stage) => stage.id === current) ? current : loaded[0]?.id ?? null)
       })
       .catch((error: unknown) => {
         if (cancelled) return
         setLoadError(error instanceof Error ? error.message : t.adminLoadError)
         setLoading(false)
+        setRefreshing(false)
       })
     return () => { cancelled = true }
   }, [reloadKey, t.adminLoadError])
@@ -157,6 +166,7 @@ export function AdminLessonsPanel() {
       .then((loaded) => {
         if (cancelled) return
         setQuestionData({ lessonId: selectedLessonId, questions: loaded })
+        setQuestionFailure(null)
       })
       .catch((error: unknown) => {
         if (cancelled) return
@@ -179,10 +189,11 @@ export function AdminLessonsPanel() {
     return () => window.clearTimeout(timer)
   }, [notice])
 
-  function reloadContent() {
-    setLoading(true)
+  function reloadContent(refreshLearner = true) {
+    setRefreshing(true)
+    setLoadError(null)
     setReloadKey((key) => key + 1)
-    refresh()
+    if (refreshLearner) refresh()
   }
 
   function reloadQuestions() {
@@ -191,8 +202,20 @@ export function AdminLessonsPanel() {
     setQuestionReloadKey((key) => key + 1)
   }
 
+  function revealColumn(column: HTMLElement | null) {
+    if (!column || !window.matchMedia('(max-width: 820px)').matches) return
+    window.requestAnimationFrame(() => {
+      column.focus({ preventScroll: true })
+      column.scrollIntoView({ block: 'start' })
+    })
+  }
+
   function reportError(error: unknown) {
-    setNotice({ tone: 'error', text: error instanceof Error ? error.message : t.adminSaveError })
+    const message = error instanceof ApiError && error.errors.includes('LESSON_IN_USE')
+      ? (vi ? 'Bài đã có người học. Bạn có thể sửa nội dung hoặc thêm câu hỏi.'
+        : 'Learners have used this lesson. You can edit its content or add questions.')
+      : error instanceof Error ? error.message : t.adminSaveError
+    setNotice({ tone: 'error', text: message })
   }
 
 
@@ -232,7 +255,7 @@ export function AdminLessonsPanel() {
   }
 
   async function removeStage(stage: AdminStage) {
-    if (!window.confirm(t.adminDeleteStageConfirm(stage.title))) return
+    if (busy || !(await confirm(t.adminDeleteStageConfirm(stage.title)))) return
     setBusy(true)
     try {
       await deleteStageApi(stage.id)
@@ -272,15 +295,29 @@ export function AdminLessonsPanel() {
     setLessonDraft({ mode: 'create', stageId: selectedStage.id, title: '', topic: '' })
   }
 
-  function openEditLesson(lessonId: number, title: string, topic: string) {
+  function openEditLesson(lesson: AdminLessonSummary) {
     setFormError(null)
     setLessonDraft({
       mode: 'edit',
-      id: lessonId,
-      stageId: selectedStage?.id ?? null,
-      title,
-      topic,
+      id: lesson.id,
+      stageId: lesson.stage_id,
+      originalStageId: lesson.stage_id,
+      title: lesson.title,
+      topic: lesson.topic,
     })
+  }
+
+  function applyLesson(updated: AdminLessonSummary) {
+    setStages((current) => current.map((stage) => {
+      const existing = stage.lessons.find((lesson) => lesson.id === updated.id)
+      if (!existing && stage.id !== updated.stage_id) return stage
+      const lessons = stage.lessons.filter((lesson) => lesson.id !== updated.id)
+      if (stage.id === updated.stage_id) lessons.push(updated)
+      lessons.sort((a, b) => a.sort_order - b.sort_order || a.id - b.id)
+      return { ...stage, lessons, lesson_count: lessons.length }
+    }))
+    setStageId(updated.stage_id)
+    setLessonId(updated.id)
   }
 
   async function submitLesson(event: FormEvent<HTMLFormElement>) {
@@ -288,37 +325,41 @@ export function AdminLessonsPanel() {
     if (!lessonDraft || busy) return
     const title = lessonDraft.title.trim()
     const topic = lessonDraft.topic.trim()
-    if (!title || !topic) {
+    if (!title || !topic || !lessonDraft.stageId) {
       setFormError(t.adminRequired)
       return
     }
     setBusy(true)
     setFormError(null)
     try {
-      if (lessonDraft.mode === 'create') {
-        if (!lessonDraft.stageId) {
-          setFormError(t.adminRequired)
-          return
-        }
-        const created = await createLessonApi({ stage_id: lessonDraft.stageId, title, topic })
-        setStageId(created.stage_id)
-        setLessonId(created.id)
-        setNotice({ tone: 'ok', text: t.adminLessonSaved })
-      } else if (lessonDraft.id) {
-        await updateLessonApi(lessonDraft.id, { title, topic })
-        setNotice({ tone: 'ok', text: t.adminLessonSaved })
-      }
+      const created = lessonDraft.mode === 'create'
+      const updated = lessonDraft.mode === 'create'
+        ? await createLessonApi({ stage_id: lessonDraft.stageId, title, topic })
+        : await updateLessonApi(lessonDraft.id, {
+          title,
+          topic,
+          stage_id: lessonDraft.stageId === lessonDraft.originalStageId ? undefined : lessonDraft.stageId,
+        })
+      applyLesson(updated)
+      setNotice({ tone: 'ok', text: created ? (vi ? 'Đã tạo bản nháp.' : 'Draft created.') : t.adminLessonSaved })
       setLessonDraft(null)
-      reloadContent()
+      reloadContent(!created && updated.question_count > 0)
+      if (created) revealColumn(questionColumn.current)
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : t.adminSaveError)
+      setFormError(error instanceof ApiError && error.errors.includes('LESSON_IN_USE')
+        ? (vi ? 'Bài này đã có người học nên cần giữ ở chặng hiện tại.'
+          : 'Learners have used this lesson, so it must stay in its current stage.')
+        : error instanceof Error ? error.message : t.adminSaveError)
     } finally {
       setBusy(false)
     }
   }
 
   async function removeLesson(id: number, title: string) {
-    if (!window.confirm(t.adminDeleteLessonConfirm(title))) return
+    const message = vi
+      ? `Xóa “${title}” và các câu hỏi trong bài? Bài đã có người học sẽ được giữ lại.`
+      : `Delete “${title}” and its questions? Lessons already used by learners are kept.`
+    if (busy || !(await confirm(message))) return
     setBusy(true)
     try {
       await deleteLessonApi(id)
@@ -401,7 +442,11 @@ export function AdminLessonsPanel() {
   }
 
   async function removeQuestion(question: AdminQuestion) {
-    if (!window.confirm(t.adminDeleteQuestionConfirm)) return
+    const message = questions.length === 1
+      ? (vi ? 'Xóa câu hỏi cuối sẽ đưa bài về bản nháp nếu chưa có người học.'
+        : 'Deleting the last question returns the lesson to draft if no learner has used it.')
+      : t.adminDeleteQuestionConfirm
+    if (busy || !(await confirm(message))) return
     setBusy(true)
     try {
       await deleteQuestionApi(question.id)
@@ -475,11 +520,11 @@ export function AdminLessonsPanel() {
     )
   }
 
-  if (loadError) {
+  if (loadError && stages.length === 0) {
     return (
       <div className="video-state-card">
         <p>{loadError}</p>
-        <button type="button" className="video-ghost-btn" onClick={reloadContent}>
+        <button type="button" className="video-ghost-btn" onClick={() => reloadContent(false)}>
           <ArrowClockwise size={16} />
           <span>{t.retry}</span>
         </button>
@@ -488,7 +533,17 @@ export function AdminLessonsPanel() {
   }
 
   return (
-    <section className="admin-panel" aria-label={t.adminTabLessons}>
+    <section className="admin-panel" aria-label={vi ? 'Quản lý lộ trình' : 'Manage curriculum'} aria-busy={refreshing}>
+      <p className="admin-field-hint">
+        {vi ? 'Chọn một trong sáu chặng để thêm hoặc sắp xếp bài học.'
+          : 'Choose one of the six stages to add or reorder lessons.'}
+      </p>
+      {loadError && (
+        <div className="admin-inline-state" role="alert">
+          <span>{loadError}</span>
+          <button type="button" className="admin-link-btn" onClick={() => reloadContent(false)}>{t.retry}</button>
+        </div>
+      )}
       {notice && (
         <div className={`video-toast is-${notice.tone}`} role="status">
           {notice.tone === 'ok' ? <CheckCircle size={16} weight="fill" /> : <WarningCircle size={16} weight="fill" />}
@@ -521,9 +576,13 @@ export function AdminLessonsPanel() {
                 return (
                   <li key={stage.id} className={`admin-row is-stage${active ? ' is-active' : ''}`}>
                     <span className="admin-swatch" style={{ background: STAGE_VISUALS[theme].soft }} aria-hidden="true" />
-                    <button type="button" className="admin-row-select" onClick={() => { setStageId(stage.id); setLessonId(null) }}>
+                    <button type="button" className="admin-row-select" aria-pressed={active}
+                      onClick={() => { setStageId(stage.id); setLessonId(null); revealColumn(lessonColumn.current) }}>
                       <strong>{stage.title}</strong>
                       <small>{t.adminLessonCount(stage.lessons.length)}</small>
+                      {!isRoadmapStage(stage) && <span className="admin-chip is-warn">
+                        {vi ? 'Chặng cũ' : 'Legacy stage'}
+                      </span>}
                     </button>
                     <div className="admin-row-actions">
                       <button
@@ -575,23 +634,24 @@ export function AdminLessonsPanel() {
         </section>
 
         {/* Bài học */}
-        <section className="admin-column" aria-label={t.adminLessonColumn}>
+        <section className="admin-column" aria-label={t.adminLessonColumn} ref={lessonColumn} tabIndex={-1}>
           <header className="admin-column-head">
             <h3 className="admin-column-label">{t.adminLessonColumn}</h3>
             {selectedStage && selectedStage.lessons.length > 0 && (
               <span className="admin-column-count">{selectedStage.lessons.length}</span>
             )}
-            <button
+            {selectedStage && selectedStage.lessons.length > 0 && <button
               type="button"
-              className="admin-icon-btn"
+              className="admin-text-btn"
               onClick={openCreateLesson}
               disabled={!canAddLesson || busy}
               title={t.adminAddLesson}
               aria-label={t.adminAddLesson}
             >
-              <Plus size={16} weight="bold" />
-            </button>
+              <Plus size={14} weight="bold" /> {t.adminAddLesson}
+            </button>}
           </header>
+          {selectedStage && <p className="admin-column-context">{selectedStage.title}</p>}
 
           <div className="admin-column-body">
             {!selectedStage ? (
@@ -614,11 +674,16 @@ export function AdminLessonsPanel() {
                 const active = selectedLesson?.id === lesson.id
                 return (
                   <li key={lesson.id} className={`admin-row is-lesson${active ? ' is-active' : ''}`}>
-                    <button type="button" className="admin-row-select" onClick={() => setLessonId(lesson.id)}>
+                    <button type="button" className="admin-row-select" aria-pressed={active}
+                      onClick={() => {
+                        setLessonId(lesson.id)
+                        setQuestionFailure(null)
+                        revealColumn(questionColumn.current)
+                      }}>
                       <strong>{lesson.title}</strong>
                       <small>{lesson.topic} · {t.adminQuestionCount(lesson.question_count)}</small>
                       {lesson.question_count === 0 && (
-                        <span className="admin-chip is-warn">{t.adminNoQuestionBadge}</span>
+                        <span className="admin-chip is-warn">{vi ? 'Bản nháp' : 'Draft'}</span>
                       )}
                     </button>
                     <div className="admin-row-actions">
@@ -645,7 +710,7 @@ export function AdminLessonsPanel() {
                       <button
                         type="button"
                         className="admin-icon-btn"
-                        onClick={() => openEditLesson(lesson.id, lesson.title, lesson.topic)}
+                        onClick={() => openEditLesson(lesson)}
                         aria-label={t.adminEdit}
                         title={t.adminEdit}
                       >
@@ -671,11 +736,11 @@ export function AdminLessonsPanel() {
         </section>
 
         {/* Câu hỏi */}
-        <section className="admin-column" aria-label={t.adminQuestionColumn}>
+        <section className="admin-column" aria-label={t.adminQuestionColumn} ref={questionColumn} tabIndex={-1}>
           <header className="admin-column-head">
             <h3 className="admin-column-label">{t.adminQuestionColumn}</h3>
             {questions.length > 0 && <span className="admin-column-count">{questions.length}</span>}
-            <button
+            {questions.length > 0 && <button
               type="button"
               className="admin-icon-btn"
               onClick={openCreateQuestion}
@@ -684,8 +749,9 @@ export function AdminLessonsPanel() {
               aria-label={t.adminAddQuestion}
             >
               <Plus size={16} weight="bold" />
-            </button>
+            </button>}
           </header>
+          {selectedLesson && <p className="admin-column-context">{selectedLesson.title}</p>}
 
           <div className="admin-column-body">
             {!selectedLesson ? (
@@ -704,7 +770,10 @@ export function AdminLessonsPanel() {
             ) : questions.length === 0 ? (
               <div className="admin-empty">
                 <Question size={20} weight="fill" aria-hidden="true" />
-                <p className="admin-empty-hint">{t.adminQuestionEmpty}</p>
+                <p className="admin-empty-hint">
+                  {vi ? 'Thêm câu hỏi đầu tiên để bài xuất hiện trên lộ trình.'
+                    : 'Add the first question to make this lesson visible on the roadmap.'}
+                </p>
                 <button type="button" className="admin-link-btn" onClick={openCreateQuestion}>
                   <Plus size={14} weight="bold" />
                   <span>{t.adminAddQuestion}</span>
@@ -723,7 +792,7 @@ export function AdminLessonsPanel() {
                         <span className="admin-row-meta-text">
                           {difficultyLabels[question.difficulty as AdminDifficulty] ?? question.difficulty}
                           {' · '}
-                          {t.adminQuestionCount(question.answers.length)}
+                          {question.answers.length} {vi ? 'đáp án' : 'answers'}
                         </span>
                       </div>
                     </div>
@@ -845,10 +914,10 @@ export function AdminLessonsPanel() {
       </AdminDialog>
 
       {/* Lesson dialog */}
+      {confirmation}
       <AdminDialog
         open={lessonDraft !== null}
         title={lessonDraft?.mode === 'edit' ? t.adminEdit : t.adminAddLesson}
-        scope={lessonDraft && selectedStage ? selectedStage.title : undefined}
         busy={busy}
         onClose={() => setLessonDraft(null)}
         footer={(
@@ -866,6 +935,20 @@ export function AdminLessonsPanel() {
           <form id="admin-lesson-form" className="admin-form" onSubmit={(event) => void submitLesson(event)}>
             <div className="admin-section">
               <h4 className="admin-section-title">{t.adminSectionInfo}</h4>
+              <label className="admin-field">
+                <span>{t.adminStageColumn}</span>
+                <select value={lessonDraft.stageId} required disabled={busy}
+                  onChange={(event) => setLessonDraft({ ...lessonDraft, stageId: Number(event.target.value) })}>
+                  {stages.filter((stage) => isRoadmapStage(stage) || stage.id === selectedStage?.id).map((stage) => (
+                    <option key={stage.id} value={stage.id}>{stage.title}</option>
+                  ))}
+                </select>
+                {lessonDraft.mode === 'edit' && lessonDraft.stageId !== lessonDraft.originalStageId && (
+                  <small className="admin-field-hint">
+                    {vi ? 'Bài sẽ chuyển xuống cuối chặng đã chọn.' : 'The lesson will move to the end of the selected stage.'}
+                  </small>
+                )}
+              </label>
               <label className="admin-field">
                 <span>{t.adminLessonTitleLabel}</span>
                 <input

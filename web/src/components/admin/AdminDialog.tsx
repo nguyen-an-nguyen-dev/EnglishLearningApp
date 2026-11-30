@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react'
+import { useId, useLayoutEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { Books, X } from '@phosphor-icons/react'
 import { useI18n } from '../../i18n'
@@ -35,7 +35,7 @@ export function AdminDialog({
   const dialogRef = useRef<HTMLDialogElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
     if (open && !dialog.open) {
@@ -45,7 +45,7 @@ export function AdminDialog({
         ?? body?.querySelector<HTMLElement>('input:not([type="radio"]):not([type="hidden"]), textarea, select')
       target?.focus()
     }
-    if (!open && dialog.open) dialog.close()
+    return () => { if (dialog.open) dialog.close() }
   }, [open])
 
   return (
@@ -56,9 +56,9 @@ export function AdminDialog({
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       onCancel={(event) => {
-        if (busy) event.preventDefault()
+        event.preventDefault()
+        if (!busy) onClose()
       }}
-      onClose={onClose}
       onClick={(event) => {
         if (event.target === event.currentTarget && !busy) onClose()
       }}

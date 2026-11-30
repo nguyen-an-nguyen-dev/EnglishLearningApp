@@ -5,7 +5,6 @@ import {
   BookOpenText,
   CaretDown,
   CaretUp,
-  Check,
   CheckCircle,
   LinkSimple,
   PencilSimple,
@@ -17,6 +16,7 @@ import {
   X,
 } from '@phosphor-icons/react'
 import { useI18n } from '../../i18n'
+import { ApiError } from '../../services/apiClient'
 import {
   deleteAdminVideoApi,
   importAdminVideoApi,
@@ -29,6 +29,7 @@ import { CEFR_LEVELS } from '../../types/admin'
 import { videoImportErrorMessage } from '../../utils/videoImportErrors'
 import { formatClock, youtubeThumbnailUrl } from '../../utils/videoPlayback'
 import { AdminDialog } from './AdminDialog'
+import { useAdminConfirm } from './useAdminConfirm'
 import { AdminSkeleton } from './AdminSkeleton'
 import { AdminVideoVocabularyDialog } from './AdminVideoVocabularyDialog'
 import { AdminVideoReviewDialog } from './AdminVideoReviewDialog'
@@ -56,7 +57,9 @@ function draftFrom(video: AdminSharedVideo): EditDraft {
 type VideoFilter = 'all' | 'draft' | 'published'
 
 export function AdminVideoPanel() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
+  const vi = lang === 'vi'
+  const { confirm, confirmation } = useAdminConfirm()
   const [videos, setVideos] = useState<AdminSharedVideo[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -66,7 +69,6 @@ export function AdminVideoPanel() {
 
   const [importOpen, setImportOpen] = useState(false)
   const [importUrl, setImportUrl] = useState('')
-  const [importStage, setImportStage] = useState<'extract' | 'segment'>('extract')
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState<string | null>(null)
 
@@ -101,14 +103,6 @@ export function AdminVideoPanel() {
     return () => window.clearTimeout(timer)
   }, [notice])
 
-  // The server can't report which pipeline stage it is in; the timeline is
-  // honest enough to show "captions" first, then "AI splitting".
-  useEffect(() => {
-    if (!importing) return
-    const timer = window.setTimeout(() => setImportStage('segment'), 1800)
-    return () => window.clearTimeout(timer)
-  }, [importing])
-
   function reload() {
     setLoading(true)
     setReloadKey((key) => key + 1)
@@ -119,7 +113,6 @@ export function AdminVideoPanel() {
     const url = importUrl.trim()
     if (!url || importing) return
     setImporting(true)
-    setImportStage('extract')
     setImportError(null)
     try {
       const video = await importAdminVideoApi(url)
@@ -132,7 +125,6 @@ export function AdminVideoPanel() {
       setImportError(videoImportErrorMessage(error, t))
     } finally {
       setImporting(false)
-      setImportStage('extract')
     }
   }
 
@@ -152,7 +144,7 @@ export function AdminVideoPanel() {
       return
     }
     const xpReward = Number(editDraft.xpReward)
-    if (!Number.isInteger(xpReward) || xpReward < 0 || xpReward > 100) {
+    if (!editDraft.xpReward.trim() || !Number.isInteger(xpReward) || xpReward < 0 || xpReward > 100) {
       setEditError(t.adminVideoXpLabel)
       return
     }
@@ -179,24 +171,29 @@ export function AdminVideoPanel() {
   }
 
   async function handleDelete(video: AdminSharedVideo) {
-    if (!window.confirm(t.adminVideoDeleteConfirm(video.title))) return
+    if (busyId !== null || !(await confirm(t.adminVideoDeleteConfirm(video.title)))) return
     setBusyId(video.id)
     try {
       await deleteAdminVideoApi(video.id)
       setVideos((current) => current.filter((entry) => entry.id !== video.id))
       setNotice({ tone: 'ok', text: t.adminVideoDeleted(video.title) })
     } catch (error) {
-      setNotice({ tone: 'error', text: error instanceof Error ? error.message : t.adminSaveError })
+      const text = error instanceof ApiError && error.errors.includes('VIDEO_IN_USE')
+        ? (vi ? 'Video đã có người học. Mở câu thoại và chọn Gỡ xuất bản để ẩn video.'
+          : 'Learners have used this video. Open its lines and choose Unpublish to hide it.')
+        : error instanceof Error ? error.message : t.adminSaveError
+      setNotice({ tone: 'error', text })
     } finally {
       setBusyId(null)
     }
   }
 
   async function handleMove(video: AdminSharedVideo, direction: 'up' | 'down') {
+    if (filter !== 'all' || busyId !== null) return
     setBusyId(video.id)
     try {
       await moveAdminVideoApi(video.id, direction)
-      reload()
+      setVideos(await listAdminVideosApi())
     } catch (error) {
       setNotice({ tone: 'error', text: error instanceof Error ? error.message : t.adminSaveError })
     } finally {
@@ -233,6 +230,10 @@ export function AdminVideoPanel() {
           <span>{t.adminAddVideo}</span>
         </button>
       </div>
+
+      {filter !== 'all' && visibleVideos.length > 0 && (
+        <p className="admin-field-hint">{vi ? 'Chọn Tất cả để đổi thứ tự video.' : 'Select All to reorder videos.'}</p>
+      )}
 
       <div className="admin-switch" role="group" aria-label={t.adminVideoFilterLabel}>
         <button
@@ -339,7 +340,7 @@ export function AdminVideoPanel() {
                     type="button"
                     className="admin-icon-btn"
                     onClick={() => void handleMove(video, 'up')}
-                    disabled={busyId === video.id || position === 0}
+                    disabled={filter !== 'all' || busyId !== null || position === 0}
                     aria-label={t.adminMoveUp}
                     title={t.adminMoveUp}
                   >
@@ -349,7 +350,7 @@ export function AdminVideoPanel() {
                     type="button"
                     className="admin-icon-btn"
                     onClick={() => void handleMove(video, 'down')}
-                    disabled={busyId === video.id || position === videos.length - 1}
+                    disabled={filter !== 'all' || busyId !== null || position === videos.length - 1}
                     aria-label={t.adminMoveDown}
                     title={t.adminMoveDown}
                   >
@@ -359,8 +360,8 @@ export function AdminVideoPanel() {
                     type="button"
                     className="admin-icon-btn"
                     onClick={() => setVocabVideo(video)}
-                    aria-label="Quản lý từ vựng"
-                    title="Quản lý từ vựng"
+                    aria-label={vi ? 'Quản lý từ vựng' : 'Manage vocabulary'}
+                    title={vi ? 'Quản lý từ vựng' : 'Manage vocabulary'}
                   >
                     <BookOpenText size={16} />
                   </button>
@@ -377,7 +378,7 @@ export function AdminVideoPanel() {
                     type="button"
                     className="admin-icon-btn is-danger"
                     onClick={() => void handleDelete(video)}
-                    disabled={busyId === video.id}
+                    disabled={busyId !== null}
                     aria-label={t.adminDelete}
                     title={t.adminDelete}
                   >
@@ -419,20 +420,9 @@ export function AdminVideoPanel() {
       >
         <form id="admin-video-import-form" className="admin-form" onSubmit={(event) => void handleImport(event)}>
           {importing ? (
-            <ol className="video-import-steps" role="status" aria-live="polite">
-              <li className={`video-import-step${importStage === 'segment' ? ' is-done' : ' is-active'}`}>
-                <span className="video-import-step-dot" aria-hidden="true">
-                  {importStage === 'segment' ? <Check size={11} weight="bold" /> : <span className="video-spinner is-tiny" />}
-                </span>
-                <span className="video-import-step-text">{t.videoImportStepExtract}</span>
-              </li>
-              <li className={`video-import-step${importStage === 'segment' ? ' is-active' : ''}`}>
-                <span className="video-import-step-dot" aria-hidden="true">
-                  {importStage === 'segment' ? <span className="video-spinner is-tiny" /> : null}
-                </span>
-                <span className="video-import-step-text">{t.videoImportStepSegment}</span>
-              </li>
-            </ol>
+            <p className="admin-field-hint" role="status">
+              {vi ? 'Đang lấy phụ đề và chuẩn bị câu luyện…' : 'Fetching captions and preparing practice lines…'}
+            </p>
           ) : (
             <label className="admin-field">
               <span>{t.videoImportTitle}</span>
@@ -572,6 +562,7 @@ export function AdminVideoPanel() {
         video={vocabVideo}
         onClose={() => setVocabVideo(null)}
       />
+      {confirmation}
     </section>
   )
 }

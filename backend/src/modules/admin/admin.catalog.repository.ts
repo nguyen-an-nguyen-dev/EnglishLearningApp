@@ -1,5 +1,6 @@
-import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
-import { pool } from '../../db/pool';
+import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { inTransaction, pool } from '../../db/pool';
+import { HttpError } from '../../middleware/error-handler';
 import type {
   AdminBattleWordRow,
   AdminShopItemRow,
@@ -99,7 +100,52 @@ export async function insertShopItem(input: {
   return result.insertId;
 }
 
-export async function updateShopItem(itemId: number, patch: ShopItemPatch): Promise<void> {
+async function lockShopItem(connection: PoolConnection, itemId: number) {
+  const [[item]] = await connection.execute<AdminShopItemRow[]>(
+    `SELECT ${SHOP_COLUMNS} FROM shop_items WHERE id = ? FOR UPDATE`,
+    [itemId],
+  );
+  return item;
+}
+
+async function assertUnusedShopItem(connection: PoolConnection, itemId: number): Promise<void> {
+  const [[row]] = await connection.execute<Array<RowDataPacket & { used: number }>>(
+    `SELECT EXISTS (SELECT 1 FROM user_inventory WHERE item_id = ?)
+         OR EXISTS (SELECT 1 FROM user_equipment WHERE item_id = ?)
+         OR EXISTS (SELECT 1 FROM user_boosters WHERE item_id = ?) AS used`,
+    [itemId, itemId, itemId],
+  );
+  if (row.used) {
+    throw new HttpError(409, 'This item has been assigned to a player.', ['SHOP_ITEM_IN_USE']);
+  }
+}
+
+function isDefaultCosmetic(item: AdminShopItemRow): boolean {
+  return item.slot !== 'booster' && item.code === `${item.slot}_default`;
+}
+
+export async function updateShopItem(
+  itemId: number,
+  prepare: (item: AdminShopItemRow) => ShopItemPatch,
+): Promise<void> {
+  await inTransaction(async (connection) => {
+    const item = await lockShopItem(connection, itemId);
+    if (!item) throw new HttpError(404, 'Shop item not found.');
+    const patch = prepare(item);
+    const changesSlot = patch.slot !== undefined && patch.slot !== item.slot;
+    if (isDefaultCosmetic(item) && (changesSlot || patch.active === false
+      || (patch.unlockType !== undefined && patch.unlockType !== 'default')
+      || (patch.price !== undefined && patch.price !== 0))) {
+      throw new HttpError(409, 'The fallback cosmetic must stay available and free.', ['DEFAULT_SHOP_ITEM']);
+    }
+    if (changesSlot || (patch.boosterKind !== undefined && patch.boosterKind !== item.booster_kind)) {
+      await assertUnusedShopItem(connection, itemId);
+    }
+    await writeShopItem(connection, itemId, patch);
+  });
+}
+
+async function writeShopItem(connection: PoolConnection, itemId: number, patch: ShopItemPatch): Promise<void> {
   const sets: string[] = [];
   const params: Array<string | number | null> = [];
   if (patch.name !== undefined) { sets.push('name = ?'); params.push(patch.name); }
@@ -123,12 +169,20 @@ export async function updateShopItem(itemId: number, patch: ShopItemPatch): Prom
   if (patch.active !== undefined) { sets.push('active = ?'); params.push(patch.active ? 1 : 0); }
   if (sets.length === 0) return;
   params.push(itemId);
-  await pool.execute(`UPDATE shop_items SET ${sets.join(', ')} WHERE id = ?`, params);
+  await connection.execute(`UPDATE shop_items SET ${sets.join(', ')} WHERE id = ?`, params);
 }
 
 export async function deleteShopItemRow(itemId: number): Promise<boolean> {
-  const [result] = await pool.execute<ResultSetHeader>('DELETE FROM shop_items WHERE id = ?', [itemId]);
-  return result.affectedRows > 0;
+  return inTransaction(async (connection) => {
+    const item = await lockShopItem(connection, itemId);
+    if (!item) return false;
+    if (isDefaultCosmetic(item)) {
+      throw new HttpError(409, 'The fallback cosmetic must stay available.', ['DEFAULT_SHOP_ITEM']);
+    }
+    await assertUnusedShopItem(connection, itemId);
+    await connection.execute('DELETE FROM shop_items WHERE id = ?', [itemId]);
+    return true;
+  });
 }
 
 const BATTLE_COLUMNS = `id, word_en, translation_vi, part_of_speech, cefr_level,

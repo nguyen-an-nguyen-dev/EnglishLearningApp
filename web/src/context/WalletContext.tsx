@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useAuth } from './AuthContext'
 import {
@@ -31,6 +31,7 @@ function WalletProviderInner({ token, children }: { token: string | null; childr
   const [league, setLeague] = useState<LeagueView | null>(null)
   const [loading, setLoading] = useState(true)
   const [reloadKey, setReloadKey] = useState(0)
+  const lastFocusRefresh = useRef(0)
 
   useEffect(() => {
     if (!token) return
@@ -60,6 +61,22 @@ function WalletProviderInner({ token, children }: { token: string | null; childr
   const refresh = useCallback(() => {
     setReloadKey((key) => key + 1)
   }, [])
+
+  useEffect(() => {
+    if (!token) return
+    function refreshOnReturn() {
+      const now = Date.now()
+      if (document.visibilityState !== 'visible' || now - lastFocusRefresh.current < 1500) return
+      lastFocusRefresh.current = now
+      refresh()
+    }
+    window.addEventListener('focus', refreshOnReturn)
+    document.addEventListener('visibilitychange', refreshOnReturn)
+    return () => {
+      window.removeEventListener('focus', refreshOnReturn)
+      document.removeEventListener('visibilitychange', refreshOnReturn)
+    }
+  }, [refresh, token])
 
   const purchase = useCallback(async (itemId: number) => {
     await purchaseItemApi(itemId)

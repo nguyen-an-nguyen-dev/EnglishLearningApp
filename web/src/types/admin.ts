@@ -171,6 +171,21 @@ export type AdminShopUnlockType = (typeof SHOP_UNLOCK_TYPES)[number]
 export const BOOSTER_KINDS = ['streak_shield', 'xp_multiplier', 'rc_multiplier'] as const
 export type AdminBoosterKind = (typeof BOOSTER_KINDS)[number]
 
+export interface AdminInventoryItem {
+  id: number
+  name: string
+  slot: AdminShopSlot
+  active: boolean
+  owned: boolean
+  equipped: boolean
+  booster_kind: AdminBoosterKind | null
+  charges: number
+  expires_at: string | null
+  suggested_charges: number
+  suggested_minutes: number
+}
+
+export type AdminInventoryChange = { equipped: boolean } | { charges: number } | { expires_at: string }
 
 export interface AdminShopItem {
   id: number

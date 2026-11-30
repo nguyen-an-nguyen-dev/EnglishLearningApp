@@ -1,5 +1,6 @@
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
-import { pool } from '../../db/pool';
+import { inTransaction, pool } from '../../db/pool';
+import { HttpError } from '../../middleware/error-handler';
 import {
   LAST_ACTIVITY_JOIN,
   activeUserIds,
@@ -70,16 +71,31 @@ interface NumberRow extends RowDataPacket {
   value: number | null;
 }
 
-export async function nextLessonSortOrder(stageId: number): Promise<number> {
-  const [rows] = await pool.execute<NumberRow[]>(
+export function isRoadmapStage(code: string): boolean {
+  return /^stage-[1-6]$/.test(code);
+}
+
+async function lockDestinationStage(connection: PoolConnection, stageId: number): Promise<void> {
+  const [[stage]] = await connection.execute<CodeRow[]>(
+    'SELECT code FROM stages WHERE id = ? FOR UPDATE',
+    [stageId],
+  );
+  if (!stage) throw new HttpError(404, 'Stage not found.');
+  if (!isRoadmapStage(stage.code)) {
+    throw new HttpError(409, 'Chọn một trong sáu chặng của lộ trình cho bài học này.', ['FIXED_ROADMAP_STAGES']);
+  }
+}
+
+async function nextLessonSortOrder(connection: PoolConnection, stageId: number): Promise<number> {
+  const [rows] = await connection.execute<NumberRow[]>(
     'SELECT COALESCE(MAX(sort_order), 0) AS value FROM lessons WHERE stage_id = ?',
     [stageId],
   );
   return Number(rows[0]?.value ?? 0) + 1;
 }
 
-export async function nextQuestionSortOrder(lessonId: number): Promise<number> {
-  const [rows] = await pool.execute<NumberRow[]>(
+async function nextQuestionSortOrder(connection: PoolConnection, lessonId: number): Promise<number> {
+  const [rows] = await connection.execute<NumberRow[]>(
     'SELECT COALESCE(MAX(sort_order), 0) AS value FROM questions WHERE lesson_id = ?',
     [lessonId],
   );
@@ -122,44 +138,82 @@ export async function insertLesson(input: {
   code: string;
   title: string;
   topic: string;
-  sortOrder: number;
 }): Promise<number> {
-  const [result] = await pool.execute<ResultSetHeader>(
-    `INSERT INTO lessons (stage_id, code, title, topic, sort_order)
-     VALUES (?, ?, ?, ?, ?)`,
-    [input.stageId, input.code, input.title, input.topic, input.sortOrder],
-  );
-  return result.insertId;
+  return inTransaction(async (connection) => {
+    await lockDestinationStage(connection, input.stageId);
+    const sortOrder = await nextLessonSortOrder(connection, input.stageId);
+    const [result] = await connection.execute<ResultSetHeader>(
+      `INSERT INTO lessons (stage_id, code, title, topic, sort_order) VALUES (?, ?, ?, ?, ?)`,
+      [input.stageId, input.code, input.title, input.topic, sortOrder],
+    );
+    return result.insertId;
+  });
 }
 
 export async function updateLesson(
   lessonId: number,
-  patch: { title?: string; topic?: string; stageId?: number; sortOrder?: number },
-): Promise<void> {
-  const sets: string[] = [];
-  const params: Array<string | number | null> = [];
-  if (patch.title !== undefined) { sets.push('title = ?'); params.push(patch.title); }
-  if (patch.topic !== undefined) { sets.push('topic = ?'); params.push(patch.topic); }
-  if (patch.stageId !== undefined) { sets.push('stage_id = ?'); params.push(patch.stageId); }
-  if (patch.sortOrder !== undefined) { sets.push('sort_order = ?'); params.push(patch.sortOrder); }
-  if (sets.length === 0) return;
-  params.push(lessonId);
-  await pool.execute(`UPDATE lessons SET ${sets.join(', ')} WHERE id = ?`, params);
+  patch: { title?: string; topic?: string; stageId?: number },
+): Promise<boolean> {
+  return inTransaction(async (connection) => {
+    const [[lesson]] = await connection.execute<Array<RowDataPacket & { stage_id: number }>>(
+      'SELECT stage_id FROM lessons WHERE id = ? FOR UPDATE',
+      [lessonId],
+    );
+    if (!lesson) return false;
+    const sets: string[] = [];
+    const params: Array<string | number> = [];
+    if (patch.title !== undefined) { sets.push('title = ?'); params.push(patch.title); }
+    if (patch.topic !== undefined) { sets.push('topic = ?'); params.push(patch.topic); }
+    if (patch.stageId !== undefined && patch.stageId !== Number(lesson.stage_id)) {
+      await assertNoLessonActivity(connection, lessonId);
+      await lockDestinationStage(connection, patch.stageId);
+      sets.push('stage_id = ?', 'sort_order = ?');
+      params.push(patch.stageId, await nextLessonSortOrder(connection, patch.stageId));
+    }
+    if (sets.length) {
+      await connection.execute(`UPDATE lessons SET ${sets.join(', ')} WHERE id = ?`, [...params, lessonId]);
+    }
+    return true;
+  });
 }
 
-// `progress` and `match_answers` have no cascade, so both are cleared in the
-// same transaction before the lesson row goes away.
+async function lockLesson(connection: PoolConnection, lessonId: number): Promise<boolean> {
+  const [rows] = await connection.execute<RowDataPacket[]>(
+    'SELECT id FROM lessons WHERE id = ? FOR UPDATE',
+    [lessonId],
+  );
+  return rows.length > 0;
+}
+
+async function assertNoLessonActivity(connection: PoolConnection, lessonId: number): Promise<void> {
+  const [progress] = await connection.execute<RowDataPacket[]>(
+    'SELECT id FROM progress WHERE lesson_id = ? LIMIT 1 FOR UPDATE',
+    [lessonId],
+  );
+  const [attempts] = await connection.execute<RowDataPacket[]>(
+    `SELECT a.id FROM questions q JOIN learning_answer_attempts a ON a.question_id = q.id
+     WHERE q.lesson_id = ? LIMIT 1 FOR UPDATE`,
+    [lessonId],
+  );
+  if (progress.length || attempts.length) {
+    throw new HttpError(409, 'This lesson already has learner activity.', ['LESSON_IN_USE']);
+  }
+}
+
 export async function deleteLessonTx(lessonId: number): Promise<boolean> {
   const connection: PoolConnection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+    if (!(await lockLesson(connection, lessonId))) {
+      await connection.rollback();
+      return false;
+    }
+    await assertNoLessonActivity(connection, lessonId);
     await connection.execute(
       `UPDATE match_answers SET question_id = NULL
         WHERE question_id IN (SELECT id FROM questions WHERE lesson_id = ?)`,
       [lessonId],
     );
-    await connection.execute('DELETE FROM progress WHERE lesson_id = ?', [lessonId]);
-    await connection.execute('DELETE FROM questions WHERE lesson_id = ?', [lessonId]);
     const [result] = await connection.execute<ResultSetHeader>(
       'DELETE FROM lessons WHERE id = ?',
       [lessonId],
@@ -214,13 +268,14 @@ export async function insertQuestionTx(
     audioUrl: string | null;
     wordBank: string[];
     difficulty: string;
-    sortOrder: number;
     answers: Array<{ answerText: string; isCorrect: boolean }>;
   },
 ): Promise<number> {
   const connection: PoolConnection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+    if (!(await lockLesson(connection, lessonId))) throw new HttpError(404, 'Lesson not found.');
+    const sortOrder = await nextQuestionSortOrder(connection, lessonId);
     const [result] = await connection.execute<ResultSetHeader>(
       `INSERT INTO questions
          (lesson_id, question_text, question_type, explanation, audio_url, word_bank, difficulty, sort_order)
@@ -233,7 +288,7 @@ export async function insertQuestionTx(
         input.audioUrl,
         input.wordBank.length > 0 ? JSON.stringify(input.wordBank) : null,
         input.difficulty,
-        input.sortOrder,
+        sortOrder,
       ],
     );
     const questionId = result.insertId;
@@ -309,6 +364,19 @@ export async function deleteQuestionTx(questionId: number): Promise<boolean> {
   const connection: PoolConnection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+    const [[question]] = await connection.execute<AdminQuestionRow[]>(
+      'SELECT lesson_id FROM questions WHERE id = ?',
+      [questionId],
+    );
+    if (!question || !(await lockLesson(connection, question.lesson_id))) {
+      await connection.rollback();
+      return false;
+    }
+    const [remaining] = await connection.execute<RowDataPacket[]>(
+      'SELECT id FROM questions WHERE lesson_id = ? AND id <> ? LIMIT 1 FOR UPDATE',
+      [question.lesson_id, questionId],
+    );
+    if (remaining.length === 0) await assertNoLessonActivity(connection, question.lesson_id);
     await connection.execute(
       'UPDATE match_answers SET question_id = NULL WHERE question_id = ?',
       [questionId],
@@ -482,13 +550,21 @@ export async function setSharedVideoPublished(videoId: number, published: boolea
   return result.affectedRows > 0;
 }
 
-/** Progress rows and segments cascade from the video row. */
 export async function deleteSharedVideoRow(videoId: number): Promise<boolean> {
-  const [result] = await pool.execute<ResultSetHeader>(
-    'DELETE FROM video_lessons WHERE id = ? AND owner_user_id IS NULL',
-    [videoId],
-  );
-  return result.affectedRows > 0;
+  return inTransaction(async (connection) => {
+    const [[video]] = await connection.execute<RowDataPacket[]>(
+      'SELECT id FROM video_lessons WHERE id = ? AND owner_user_id IS NULL FOR UPDATE',
+      [videoId],
+    );
+    if (!video) return false;
+    const [[progress]] = await connection.execute<RowDataPacket[]>(
+      'SELECT id FROM video_progress WHERE video_id = ? LIMIT 1 FOR UPDATE',
+      [videoId],
+    );
+    if (progress) throw new HttpError(409, 'This video already has learner activity.', ['VIDEO_IN_USE']);
+    await connection.execute('DELETE FROM video_lessons WHERE id = ?', [videoId]);
+    return true;
+  });
 }
 
 export async function moveSharedVideo(

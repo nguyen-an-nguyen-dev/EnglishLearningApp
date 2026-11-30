@@ -24,6 +24,8 @@ export interface MicMeter {
   /** Visualises an existing stream (the recorder's) without owning it. */
   attach(stream: MediaStream): void
   attachPlayback(player: HTMLAudioElement): void
+  /** True when an analyser is wired to a running audio graph. */
+  ready(): boolean
   /** Releases the analyser without stopping the recorder's microphone. */
   stop(): void
   dispose(): void
@@ -154,9 +156,9 @@ export function createMicMeter(): MicMeter {
     },
     attachPlayback(player) {
       detach()
-      // Leave media playback untouched if the browser still requires a gesture.
-      const audio = context
-      if (audio?.state !== 'running') return
+      // Resume if needed; a tap opened the graph, so the clip can be measured.
+      const audio = prepare()
+      if (!audio) return
       try {
         let playback = playbackSources.get(player)
         if (!playback) {
@@ -170,6 +172,9 @@ export function createMicMeter(): MicMeter {
       } catch {
         detach()
       }
+    },
+    ready() {
+      return analyser !== null && context?.state === 'running'
     },
     stop: detach,
     dispose() {

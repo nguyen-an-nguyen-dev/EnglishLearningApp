@@ -1,56 +1,54 @@
-# AI module — how one answer is produced
+# AI module — Buddy, tutor and study plans
 
 Buddy resolves standalone greetings, exact navigation, coin balance, due review
-counts, saved vocabulary, random video requests and simple timed reminders on the backend. Other turns use
-DeepSeek via Token Harbor, with Gemini 3.5 Flash-Lite as the default fallback on
-Google's endpoint. Use `BUDDY_FALLBACK_MODEL` to override it. The first
-usable reply is returned after validation against the learner's records.
+counts, saved vocabulary, catalogue searches, random video requests and timed
+reminders on the backend. Requests that need generation use DeepSeek via Token
+Harbor with a configured fallback. Buddy defaults to Gemini 3.5 Flash-Lite on
+Google's endpoint. Use `BUDDY_FALLBACK_MODEL` to override it. Tutor and other
+general text requests use `AI_FALLBACK_MODEL`, which defaults to Gemini 2.5 Flash.
 
 ```
-POST /api/ai/chats/:id/messages          POST /api/buddy/ask
-                │                                 │
-                │                                 ▼
-                │                 ai.service.ts (authenticated learner data)
-                ▼                                 ▼
-        ai.validation.ts  (message, intent, context)
-                │
-                ▼
-        ai.pipeline.ts  ── resolveTurnIntent() ──────────► ai.decisions.ts
-                │                                          (intent choice)
-                │
-                ▼
-        ai.prompts.ts  (system prompt + learner JSON + page JSON + history)
-                │
-                ▼
-        ai.provider.ts  ── Token Harbor (DeepSeek) ──► Gemini Flash
-                │                                       (on failure: ai.study.ts offline answer)
-                ▼
-        ai.parsing.ts  (JSON contract: reply / feedback / followups / action / reminder)
-                │
-                ▼
-        ai.repository.ts  (save message + feedback rows)
+POST /api/buddy/ask                 POST /api/ai/chats/:chatId/messages
+        └───────────── validation and authenticated learner ───────┘
+                                       │
+                                 ai.service.ts
+                ┌──────────────────────┴──────────────────────┐
+      Grounded or simple request                  Generation or tutor reply
+      Rules and scoped catalogue reads            Scoped prompts and history
+                │                                 Provider and reply parsing
+                └──────────────────────┬──────────────────────┘
+                         Validate destinations and save
+                         Return JSON or final NDJSON line
 ```
 
 | File | Responsibility |
 | --- | --- |
 | `ai.routes.ts` / `ai.controller.ts` | HTTP surface only |
 | `ai.validation.ts` | Trims and bounds untrusted input, closes the intent/tab enums |
-| `ai.commands.ts` / `ai.copilot.ts` | Offline fallback: recognises guide commands and resolves them against learner records and catalogues when every provider is down |
-| `ai.pipeline.ts` | One turn: budget, intent routing, one generation, fallback |
-| `ai.provider.ts` | The only generative chain: Token Harbor (DeepSeek) → Gemini Flash |
+| `ai.service.ts` | Routes direct requests and generated turns, validates destinations and saves the conversation |
+| `ai.commands.ts` / `ai.copilot.ts` | Recognise commands and load the learner records and catalogues needed to resolve them |
+| `ai.pipeline.ts` / `ai.intent.ts` | Tutor intent, request budget and reply configuration |
+| `ai.provider.ts` | Generation via Token Harbor and the configured fallback, with deadlines and cancellation |
 | `ai.decisions.ts` | Closed-set intent routing for general AI chats when no explicit intent was sent |
 | `ai.prompts.ts` | Prompt text, app guide, voice rules, learner data serialisation |
 | `ai.parsing.ts` | Strict parsing of the model JSON and reminder heuristics |
 | `ai.streaming.ts` | Reads provider events and extracts provisional reply text |
+| `ai.reply-transport.ts` | Negotiates JSON or NDJSON and writes draft, final and error messages |
 | `ai.vocabulary.ts` | Looks up words and notes in the learner's own notebook |
 | `ai.memory.ts` | Resolves references to recent destinations and retrieves older examples on request |
 | `ai.search.ts` / `ai.recommendations.ts` | Rank catalogue matches and suggest grounded study destinations |
-| `ai.practice.ts` / `ai.schedule.ts` | Provide checked exercises and time-bounded study plans |
-| `ai.study.ts` | Snapshot, deterministic plan, deep-link resolution, offline answer |
+| `ai.practice.ts` / `ai.schedule.ts` | Provide checked exercises and parse an explicit time budget |
+| `ai.study.ts` | Builds study snapshots and plans, resolves destinations and provides available offline answers |
 | `ai.repository.ts` | All SQL for chats, messages, feedback and study stats |
 | `ai.types.ts` | Shared DTOs and enums |
 
 ## Answer contract
+
+This is the internal model reply format. `/api/buddy/ask` returns the learner
+reply, language, actions and an optional reminder `suggestion`.
+`/api/ai/chats/:chatId/messages` returns the saved user and AI messages,
+feedback and available actions. The final NDJSON `answer` carries the same
+endpoint-specific data.
 
 ```json
 {

@@ -89,6 +89,7 @@ interface LockedUserRow extends RowDataPacket {
 export type AdminUserUpdateStatus =
   | 'updated'
   | 'not_found'
+  | 'actor_not_admin'
   | 'cannot_demote_self'
   | 'last_admin';
 
@@ -101,6 +102,17 @@ export async function updateUserProgressTx(
   const connection: PoolConnection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+    if (patch.role) {
+      // Acquire the same administrator locks before any target lock, including
+      // when two administrators try to demote each other at the same time.
+      const [administrators] = await connection.execute<Array<RowDataPacket & { id: number }>>(
+        "SELECT id FROM users WHERE role = 'admin' ORDER BY id FOR UPDATE",
+      );
+      if (!administrators.some((admin) => Number(admin.id) === actingAdminId)) {
+        await connection.rollback();
+        return 'actor_not_admin';
+      }
+    }
     const [userRows] = await connection.execute<LockedUserRow[]>(
       'SELECT id, role, xp, coins, streak FROM users WHERE id = ? FOR UPDATE',
       [userId],

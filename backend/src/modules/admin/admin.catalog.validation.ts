@@ -157,6 +157,24 @@ function unlockText(raw: unknown, errors: string[]): string | undefined {
 const VISUAL_KEY = /^[a-z0-9][a-z0-9_-]{1,59}$/;
 const SHOP_CODE = /^[a-z0-9][a-z0-9_-]{2,59}$/;
 
+export function boosterConfigIssue(
+  slot: ShopSlotValue,
+  kind: (typeof BOOSTER_KINDS)[number] | null,
+  charges: number,
+  minutes: number,
+): string | undefined {
+  if (slot !== 'booster') {
+    if (kind || charges > 0 || minutes > 0) return 'Only booster items can define booster behaviour.';
+    return;
+  }
+  if (!kind) return 'booster_kind is required for a booster item.';
+  if (kind === 'xp_multiplier') {
+    if (charges !== 0 || minutes <= 0) return 'XP boosters require a duration and zero charges.';
+    return;
+  }
+  if (charges <= 0 || minutes !== 0) return 'This booster requires charges and zero duration.';
+}
+
 export function parseShopItemCreate(value: unknown): ShopItemInput {
   const body = asObject(value);
   const errors: string[] = [];
@@ -197,14 +215,8 @@ export function parseShopItemCreate(value: unknown): ShopItemInput {
   ) ?? 0;
   const active = booleanValue(body.active, 'active', errors) ?? true;
 
-  if (slot === 'booster') {
-    if (!boosterKind) errors.push('booster_kind is required for a booster item.');
-    if (boosterCharges <= 0 && boosterDurationMinutes <= 0) {
-      errors.push('A booster needs booster_charges or booster_duration_minutes.');
-    }
-  } else if (boosterKind || boosterCharges > 0 || boosterDurationMinutes > 0) {
-    errors.push('Only booster items can define booster behaviour.');
-  }
+  const boosterIssue = boosterConfigIssue(slot, boosterKind, boosterCharges, boosterDurationMinutes);
+  if (boosterIssue) errors.push(boosterIssue);
 
   if (errors.length) throw new HttpError(422, 'Validation failed', errors);
 
@@ -253,11 +265,13 @@ export function parseShopItemPatch(value: unknown): ShopItemPatch {
     else patch.visualKey = visualKey;
   }
   if (body.style !== undefined || body.style_json !== undefined || body.styleJson !== undefined) {
-    const style = parseStyle(body.style ?? body.style_json ?? body.styleJson, errors);
+    const raw = body.style !== undefined ? body.style
+      : body.style_json !== undefined ? body.style_json : body.styleJson;
+    const style = parseStyle(raw, errors);
     if (style !== undefined) patch.style = style;
   }
   if (body.booster_kind !== undefined || body.boosterKind !== undefined) {
-    const raw = body.booster_kind ?? body.boosterKind;
+    const raw = body.booster_kind !== undefined ? body.booster_kind : body.boosterKind;
     patch.boosterKind = raw === null || raw === ''
       ? null
       : enumValue(raw, 'booster_kind', BOOSTER_KINDS, errors) ?? null;

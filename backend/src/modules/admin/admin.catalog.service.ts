@@ -12,7 +12,7 @@ import type {
   VideoVocabularyInput,
   VideoVocabularyPatch,
 } from './admin.catalog.types';
-import { validateUnlockPair } from './admin.catalog.validation';
+import { boosterConfigIssue, validateUnlockPair } from './admin.catalog.validation';
 import { nextAvailableCode } from './admin.validation';
 import { isDuplicateKeyError } from '../../utils/db-errors';
 
@@ -102,10 +102,7 @@ export async function createShopItem(input: ShopItemInput): Promise<AdminShopIte
   }
 }
 
-export async function updateShopItem(itemId: number, patch: ShopItemPatch): Promise<AdminShopItem> {
-  const existing = await repo.getShopItemRow(itemId);
-  if (!existing) throw new HttpError(404, 'Shop item not found.');
-
+function prepareShopPatch(existing: AdminShopItemRow, patch: ShopItemPatch): ShopItemPatch {
   if (patch.code !== undefined && patch.code !== existing.code) {
     throw new HttpError(422, 'Validation failed', ['code cannot be changed.']);
   }
@@ -119,27 +116,24 @@ export async function updateShopItem(itemId: number, patch: ShopItemPatch): Prom
     ? patch.boosterDurationMinutes
     : Number(existing.booster_duration_minutes);
 
-  if (slot === 'booster') {
-    if (!boosterKind) {
-      throw new HttpError(422, 'Validation failed', ['booster_kind is required for a booster item.']);
-    }
-    if (boosterCharges <= 0 && boosterDuration <= 0) {
-      throw new HttpError(422, 'Validation failed', ['A booster needs charges or a duration.']);
-    }
-  } else if (boosterKind || boosterCharges > 0 || boosterDuration > 0) {
-    throw new HttpError(422, 'Validation failed', ['Only booster items can define booster behaviour.']);
+  if (patch.slot !== undefined || patch.boosterKind !== undefined || patch.boosterCharges !== undefined
+    || patch.boosterDurationMinutes !== undefined) {
+    const issue = boosterConfigIssue(slot, boosterKind, boosterCharges, boosterDuration);
+    if (issue) throw new HttpError(422, 'Validation failed', [issue]);
   }
 
   const unlockType = patch.unlockType ?? existing.unlock_type;
   const unlockValue = patch.unlockValue !== undefined ? patch.unlockValue : existing.unlock_value;
   const normalizedUnlock = validateUnlockPair(unlockType, unlockValue);
-  const finalPatch: ShopItemPatch = {
+  return {
     ...patch,
     unlockValue: normalizedUnlock,
   };
+}
 
+export async function updateShopItem(itemId: number, patch: ShopItemPatch): Promise<AdminShopItem> {
   try {
-    await repo.updateShopItem(itemId, finalPatch);
+    await repo.updateShopItem(itemId, (item) => prepareShopPatch(item, patch));
   } catch (error) {
     if (isDuplicateKeyError(error)) {
       throw new HttpError(409, 'Shop item code already exists.', ['CODE_TAKEN']);

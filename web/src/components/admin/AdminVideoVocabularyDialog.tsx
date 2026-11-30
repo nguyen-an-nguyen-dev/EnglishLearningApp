@@ -10,6 +10,7 @@ import {
 } from '../../services/adminService'
 import type { AdminSharedVideo, AdminVideoVocabulary } from '../../types/admin'
 import { AdminDialog } from './AdminDialog'
+import { useAdminConfirm } from './useAdminConfirm'
 
 interface VocabDraft {
   id?: number
@@ -28,9 +29,12 @@ export function AdminVideoVocabularyDialog({
   video: AdminSharedVideo | null
   onClose: () => void
 }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
+  const vi = lang === 'vi'
+  const { confirm, confirmation } = useAdminConfirm()
   const [entries, setEntries] = useState<AdminVideoVocabulary[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [reloadKey, setReloadKey] = useState(0)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [draft, setDraft] = useState<VocabDraft>(EMPTY)
   const [saving, setSaving] = useState(false)
@@ -45,6 +49,7 @@ export function AdminVideoVocabularyDialog({
         if (cancelled) return
         setEntries(loaded)
         setLoading(false)
+        setLoadError(null)
       })
       .catch((error: unknown) => {
         if (cancelled) return
@@ -52,11 +57,11 @@ export function AdminVideoVocabularyDialog({
         setLoading(false)
       })
     return () => { cancelled = true }
-  }, [video, t.adminLoadError])
+  }, [video, reloadKey, t.adminLoadError])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!video) return
+    if (!video || saving || busyId !== null) return
     if (!draft.word.trim() || !draft.meaningVi.trim() || !draft.detailVi.trim()) {
       setNotice({ tone: 'error', text: 'Từ, nghĩa và giải thích là bắt buộc.' })
       return
@@ -91,12 +96,14 @@ export function AdminVideoVocabularyDialog({
   }
 
   async function handleDelete(entry: AdminVideoVocabulary) {
-    if (!window.confirm(`Xóa từ "${entry.word}" khỏi video?`)) return
+    const message = vi ? `Xóa “${entry.word}” khỏi video?` : `Remove “${entry.word}” from this video?`
+    if (saving || busyId !== null || !(await confirm(message))) return
     setBusyId(entry.id)
     try {
       await deleteAdminVideoVocabularyApi(entry.id)
       setEntries((current) => current.filter((row) => row.id !== entry.id))
-      setNotice({ tone: 'ok', text: 'Đã xóa từ vựng.' })
+      if (draft.id === entry.id) setDraft(EMPTY)
+      setNotice({ tone: 'ok', text: vi ? 'Đã xóa từ vựng.' : 'Word removed.' })
     } catch (error) {
       setNotice({ tone: 'error', text: error instanceof Error ? error.message : t.adminSaveError })
     } finally {
@@ -105,11 +112,12 @@ export function AdminVideoVocabularyDialog({
   }
 
   return (
+    <>
     <AdminDialog
       open={video !== null}
       title="Từ vựng của video"
       description={video ? `${video.title} · ${video.cefr_level}` : undefined}
-      busy={saving}
+      busy={saving || busyId !== null}
       onClose={onClose}
       footer={(
         <div className="admin-dialog-actions">
@@ -191,8 +199,17 @@ export function AdminVideoVocabularyDialog({
 
         <div className="admin-vocab-list-wrap">
           <h4 className="admin-section-title">Danh sách ({entries.length})</h4>
-          {loading && <p className="admin-field-hint">Đang tải…</p>}
-          {!loading && loadError && <p className="video-import-error" role="alert">{loadError}</p>}
+          {loading && <p className="admin-field-hint">{vi ? 'Đang tải…' : 'Loading…'}</p>}
+          {!loading && loadError && (
+            <div className="admin-inline-state" role="alert">
+              <span>{loadError}</span>
+              <button type="button" className="admin-link-btn" onClick={() => {
+                setLoading(true)
+                setLoadError(null)
+                setReloadKey((key) => key + 1)
+              }}>{t.retry}</button>
+            </div>
+          )}
           {!loading && !loadError && entries.length === 0 && (
             <p className="admin-field-hint">Video này chưa có từ vựng. Thêm từ đầu tiên ở bên trái.</p>
           )}
@@ -225,7 +242,7 @@ export function AdminVideoVocabularyDialog({
                       type="button"
                       className="admin-icon-btn is-danger"
                       onClick={() => void handleDelete(entry)}
-                      disabled={busyId === entry.id}
+                      disabled={saving || busyId !== null}
                       aria-label={t.adminDelete}
                       title={t.adminDelete}
                     >
@@ -239,5 +256,7 @@ export function AdminVideoVocabularyDialog({
         </div>
       </div>
     </AdminDialog>
+    {confirmation}
+    </>
   )
 }

@@ -31,6 +31,14 @@ export function parseAdminUserListQuery(value: Record<string, unknown>): AdminUs
 
 const PROTECTED_FIELDS = ['password', 'password_hash', 'passwordHash', 'email', 'name', 'display_name', 'displayName'];
 
+function progressNumber(raw: unknown, field: string, max: number, errors: string[]): number | undefined {
+  if (typeof raw !== 'number' && (typeof raw !== 'string' || raw.trim().length === 0)) {
+    errors.push(`${field} must be an integer between 0 and ${max}.`);
+    return undefined;
+  }
+  return boundedInt(raw, field, 0, max, errors);
+}
+
 export function parseAdminUserPatch(value: unknown): AdminUserPatch {
   const body = asObject(value);
   const errors: string[] = [];
@@ -46,19 +54,18 @@ export function parseAdminUserPatch(value: unknown): AdminUserPatch {
   }
 
   if (body.xp !== undefined) {
-    patch.xp = boundedInt(body.xp, 'xp', 0, 100_000_000, errors);
+    patch.xp = progressNumber(body.xp, 'xp', 100_000_000, errors);
   }
   if (body.coins !== undefined) {
-    patch.coins = boundedInt(body.coins, 'coins', 0, 100_000_000, errors);
+    patch.coins = progressNumber(body.coins, 'coins', 100_000_000, errors);
   }
   if (body.streak !== undefined) {
-    patch.streak = boundedInt(body.streak, 'streak', 0, 36_500, errors);
+    patch.streak = progressNumber(body.streak, 'streak', 36_500, errors);
   }
   if (body.race_points !== undefined || body.racePoints !== undefined) {
-    patch.racePoints = boundedInt(
+    patch.racePoints = progressNumber(
       body.race_points ?? body.racePoints,
       'race_points',
-      0,
       10_000_000,
       errors,
     );

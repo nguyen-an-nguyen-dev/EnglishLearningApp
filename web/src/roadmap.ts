@@ -157,6 +157,7 @@ export function findCurrentStageIndex(stages: RoadmapStage[]): number {
 
 export interface StageBand {
   index: number
+  stageId?: number
   top: number
   height: number
   lessonCount: number
@@ -176,7 +177,7 @@ export function stageHeightFor(lessonCount: number): number {
 }
 
 export function buildRoadmapGeometry(
-  stages: Array<{ lessons: ArrayLike<unknown> }>,
+  stages: Array<{ id?: number; lessons: ArrayLike<unknown> }>,
 ): RoadmapGeometry {
   const bands: StageBand[] = []
   let top = ROADMAP_LAYOUT.topPad
@@ -184,11 +185,19 @@ export function buildRoadmapGeometry(
   stages.forEach((stage, index) => {
     const lessonCount = stage.lessons.length
     const height = stageHeightFor(lessonCount)
-    bands.push({ index, top, height, lessonCount })
+    bands.push({ index, stageId: stage.id, top, height, lessonCount })
     top += height
   })
 
   return { bands, height: top + ROADMAP_LAYOUT.bottomPad }
+}
+
+export function roadmapYAfterUpdate(previous: RoadmapGeometry, next: RoadmapGeometry, y: number): number {
+  const band = previous.bands.find((entry) => y >= entry.top && y < entry.top + entry.height)
+  if (!band || band.stageId === undefined) return y
+  const sameStage = next.bands.find((entry) => entry.stageId === band.stageId)
+  if (!sameStage) return y
+  return sameStage.top + Math.min(y - band.top, sameStage.height - 1)
 }
 
 export function stageBand(geometry: RoadmapGeometry, stageIndex: number): StageBand {

@@ -48,12 +48,13 @@ import { buddyLessonToOpen } from './components/ai/buddyLessonNavigation'
 import { BUDDY_DOCK_STORAGE_KEY, readBuddyDockSettings, type BuddyDockPosition } from './components/ai/buddyDockSettings'
 import { confirmArenaLeave } from './utils/arenaGuard'
 import {
-  ROADMAP_LAYOUT,
   STAGE_VISUALS,
   buildRoadmapGeometry,
   findCurrentLesson,
   findCurrentStageIndex,
   flattenLessons,
+  lessonY,
+  roadmapYAfterUpdate,
   stageBand,
 } from './roadmap'
 import type { RoadmapLesson } from './roadmap'
@@ -248,8 +249,6 @@ function StudyView({ user, onOpenLesson }: {
   const lessons = useMemo(() => flattenLessons(stages), [stages])
   const geometry = useMemo(() => buildRoadmapGeometry(stages), [stages])
   const currentLesson = useMemo(() => findCurrentLesson(stages), [stages])
-  const currentLessonStageIndex = currentLesson?.stageIndex
-  const currentLessonIndex = currentLesson?.lessonIndex
   const selectedLesson = lessons.find((lesson) => lesson.id === selectedId) ?? currentLesson ?? lessons[0]
   const completedLessons = lessons.filter((lesson) => lesson.status === 'done').length
   const total = lessons.length
@@ -258,86 +257,58 @@ function StudyView({ user, onOpenLesson }: {
   const mapScrollRef = useRef<HTMLDivElement | null>(null)
   const cardRef = useRef<HTMLElement | null>(null)
   const cardAboveRef = useRef(false)
-  const didAutoScroll = useRef(false)
-  const lastCurrentLessonId = useRef<number | null>(null)
-  const previousGeometry = useRef<typeof geometry | null>(null)
+  const mapView = useRef<{ geometry: typeof geometry; centerY: number; currentLesson?: RoadmapLesson } | null>(null)
 
-  useEffect(() => {
-    if (didAutoScroll.current || stages.length === 0) return
-    const container = mapScrollRef.current
-    if (!container || container.scrollHeight <= container.clientHeight + 8) return
-    const ratio = stageBand(geometry, activeStageIndex).top / geometry.height
-    container.scrollTop = ratio * container.scrollHeight
-    didAutoScroll.current = true
-  }, [stages, geometry, activeStageIndex])
-
-  /**
-   * Editing the curriculum (an admin adds a lesson to an old stage) resizes the
-   * bands above the reader. Shift the scroll by the same amount of growth so the
-   * scene they were looking at stays put instead of jumping.
-   */
   useLayoutEffect(() => {
-    const previous = previousGeometry.current
-    previousGeometry.current = geometry
-    if (!previous || previous === geometry || previous.height === geometry.height) return
-
-    const container = mapScrollRef.current
-    if (!container || container.scrollHeight <= container.clientHeight + 8) return
-    const renderedHeight = container.querySelector<SVGElement>('.roadmap-map')?.getBoundingClientRect().height ?? 0
-    const scale = renderedHeight > 0 ? renderedHeight / geometry.height : 0
-    if (!scale) return
-
-    const centerY = (container.scrollTop + container.clientHeight / 2) / scale
-    const bandIndex = previous.bands.findIndex((band) => centerY < band.top + band.height)
-    if (bandIndex < 0) return
-    const delta = stageBand(geometry, bandIndex).top - previous.bands[bandIndex].top
-    if (delta !== 0) container.scrollTop += delta * scale
-  }, [geometry])
-
-  useEffect(() => {
-    const lessonId = currentLesson?.id ?? null
-    // Only chase the car when the learner actually advances; a silent refresh
-    // must not yank the map away from wherever they scrolled to.
-    if (lastCurrentLessonId.current === lessonId) return
-    lastCurrentLessonId.current = lessonId
-    if (!didAutoScroll.current || lessonId === null) return
-    if (currentLessonStageIndex === undefined || currentLessonIndex === undefined) return
-    const container = mapScrollRef.current
-    if (!container || container.scrollHeight <= container.clientHeight + 8) return
-    const ratio = (
-      stageBand(geometry, currentLessonStageIndex).top
-      + ROADMAP_LAYOUT.stageTopPad
-      + currentLessonIndex * ROADMAP_LAYOUT.lessonGap
-    ) / geometry.height
-    container.scrollTo({
-      top: Math.max(0, ratio * container.scrollHeight - container.clientHeight / 2),
-      behavior: 'smooth',
-    })
-  }, [currentLesson?.id, currentLessonStageIndex, currentLessonIndex, geometry])
-
-  useEffect(() => {
     const scrollContainer = mapScrollRef.current
     if (!scrollContainer || stages.length === 0) return
     const container = scrollContainer
     const map = container.querySelector<SVGElement>('.roadmap-map')
+    if (!map) return
+    const svg = map
     let frame = 0
 
-    function syncVisibleStage() {
-      const scrollable = container.scrollHeight > container.clientHeight + 8
-      if (!scrollable || !map) {
-        setVisibleStageIndex(activeStageIndex)
-        return
-      }
+    function measure() {
+      const rect = svg.getBoundingClientRect()
+      const scale = rect.height / geometry.height
+      const internal = getComputedStyle(container).overflowY === 'auto'
+      const center = internal
+        ? container.getBoundingClientRect().top + container.clientTop + container.clientHeight / 2
+        : window.innerHeight / 2
+      return { scale, internal, centerY: (center - rect.top) / scale }
+    }
 
-      // Bands no longer share one height, so map the viewport centre back into
-      // SVG space and pick the band that actually contains it.
-      const renderedHeight = map.getBoundingClientRect().height
-      const scale = renderedHeight > 0 ? renderedHeight / geometry.height : 0
-      if (!scale) return
-      const centerY = (container.scrollTop + container.clientHeight / 2) / scale
-      const hit = geometry.bands.findIndex((band) => centerY < band.top + band.height)
-      const next = hit === -1 ? stages.length - 1 : Math.min(stages.length - 1, Math.max(0, hit))
+    function syncVisibleStage() {
+      const view = measure()
+      if (!view.scale) return
+      mapView.current = { geometry, centerY: view.centerY, currentLesson }
+      const hit = geometry.bands.findIndex((band) => view.centerY < band.top + band.height)
+      const next = hit === -1 ? stages.length - 1 : hit
       setVisibleStageIndex((previous) => (previous === next ? previous : next))
+    }
+
+    const before = mapView.current
+    const view = measure()
+    const oldLesson = before?.currentLesson
+    const advanced = oldLesson?.status === 'current' && currentLesson && currentLesson.id !== oldLesson.id
+      && lessons.some((lesson) => lesson.id === oldLesson.id && lesson.status === 'done')
+    if (view.scale && (view.internal || before)) {
+      if (!before) {
+        container.scrollTop = stageBand(geometry, activeStageIndex).top * view.scale
+      } else if (view.internal && advanced) {
+        const nextY = lessonY(geometry, currentLesson.stageIndex, currentLesson.lessonIndex)
+        container.scrollTo({ top: container.scrollTop + (nextY - view.centerY) * view.scale, behavior: 'smooth' })
+      } else if (before.geometry !== geometry && before.centerY >= 0 && before.centerY < before.geometry.height
+        && (before.geometry.bands.length !== geometry.bands.length || geometry.bands.some((band, index) => {
+          const oldBand = before.geometry.bands[index]
+          return oldBand.stageId !== band.stageId || oldBand.height !== band.height
+        }))) {
+        // Anchor the stage by ID so both reordering and resizing preserve the visible scene.
+        const targetY = roadmapYAfterUpdate(before.geometry, geometry, before.centerY)
+        const delta = (targetY - view.centerY) * view.scale
+        if (view.internal) container.scrollTop += delta
+        else window.scrollBy(0, delta)
+      }
     }
 
     function scheduleSync() {
@@ -350,13 +321,15 @@ function StudyView({ user, onOpenLesson }: {
 
     syncVisibleStage()
     container.addEventListener('scroll', scheduleSync, { passive: true })
+    window.addEventListener('scroll', scheduleSync, { passive: true })
     window.addEventListener('resize', scheduleSync)
     return () => {
       if (frame) window.cancelAnimationFrame(frame)
       container.removeEventListener('scroll', scheduleSync)
+      window.removeEventListener('scroll', scheduleSync)
       window.removeEventListener('resize', scheduleSync)
     }
-  }, [stages.length, geometry, activeStageIndex])
+  }, [stages.length, geometry, activeStageIndex, currentLesson, lessons])
 
   /**
    * The lesson card floats over the map and must follow its marker while the trail
@@ -426,7 +399,7 @@ function StudyView({ user, onOpenLesson }: {
       container.removeEventListener('scroll', schedulePosition)
       window.removeEventListener('resize', schedulePosition)
     }
-  }, [selectedId])
+  }, [selectedId, geometry, selectedLesson?.id])
 
   const handleSelectLesson = useCallback((lesson: RoadmapLesson) => {
     setSelectedId(lesson.id)

@@ -1,8 +1,13 @@
 # Engorace · Asset mỹ phẩm
 
-Xe và khung avatar dùng SVG trong [catalog Gara](../../src/components/cosmetics/garage/README.md). Mở `/cosmetics-preview.html` để xem mẫu đang dùng.
+Xe và khung avatar dùng SVG theo khóa `visual_key`.
+[Catalog Gara](../../src/components/cosmetics/garage/README.md) ·
+[Xem xe và khung trên web dev](http://localhost:5173/cosmetics-preview.html)
 
 ## Ảnh nền nameplate
+
+Các nền đang dùng là ảnh Unsplash đã cắt. Thông số và prompt bên dưới dùng
+khi thiết kế hình thay thế. [Nguồn từng ảnh](CREDITS.md)
 
 - Kích thước: **1600 × 900 px** (16:9).
 - Định dạng: **JPG quality 80–85** hoặc **WebP quality 82**.

@@ -1,5 +1,9 @@
 # Cosmetic art credits
 
+This list records the source photos for the ten JPG nameplates in `plates/`.
+The Gara car and avatar-frame SVGs are documented with their catalogue.
+[Gara art catalogue](../../src/components/cosmetics/garage/README.md)
+
 ## Nameplates — Unsplash
 
 - Source: https://unsplash.com

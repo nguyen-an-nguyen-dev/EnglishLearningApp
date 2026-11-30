@@ -169,6 +169,13 @@ test('admin adds a lesson and questions to an existing roadmap stage', async () 
   createdLessonIds.push(lesson.id);
   assert.equal(lesson.stage_id, stage.id);
   assert.equal(lesson.question_count, 0);
+  const draftProgress = await call<{ stages: Array<{ id: number; lessons: Array<{ id: number }> }> }>(
+    '/api/progress', learnerToken,
+  );
+  assert.equal(draftProgress.status, 200);
+  assert.equal(draftProgress.body.data!.stages.some((entry) =>
+    entry.lessons.some((row) => row.id === lesson.id)), false);
+  assert.equal((await call(`/api/lessons/${lesson.id}/questions`, learnerToken)).status, 404);
 
   const choiceResponse = await call<{ question: { id: number; question_type: string; answers: Array<{ is_correct: boolean }> } }>(
     `/api/admin/lessons/${lesson.id}/questions`,
@@ -356,9 +363,19 @@ test('deleting a question detaches battle history instead of failing on foreign 
   assert.equal(again.status, 404);
 });
 
-test('deleting a lesson clears its progress and questions while the roadmap stage is protected', async () => {
+test('deletion preserves learner activity and the six stages, and still removes unused lessons', async () => {
   const stageId = roadmapStageId;
   const lessonId = createdLessonIds[1];
+  const questionResponse = await call<{ question: { id: number } }>(
+    `/api/admin/lessons/${lessonId}/questions`, adminToken,
+    { method: 'POST', body: {
+      question_text: 'Put the words in order.',
+      question_type: 'word_order',
+      answers: [{ answer_text: 'I read books', is_correct: true }],
+    } },
+  );
+  assert.equal(questionResponse.status, 201);
+  const questionId = questionResponse.body.data!.question.id;
   await testPool.execute(
     `INSERT INTO progress (user_id, lesson_id, status, score, attempts)
      VALUES (?, ?, 'in_progress', NULL, 1)`,
@@ -369,15 +386,33 @@ test('deleting a lesson clears its progress and questions while the roadmap stag
   assert.equal(blockedStage.status, 409);
   assert.ok(blockedStage.body.errors?.includes('FIXED_ROADMAP_STAGES'));
 
-  const removed = await call(`/api/admin/lessons/${lessonId}`, adminToken, { method: 'DELETE' });
-  assert.equal(removed.status, 200);
+  const blockedLesson = await call(`/api/admin/lessons/${lessonId}`, adminToken, { method: 'DELETE' });
+  assert.equal(blockedLesson.status, 409);
+  assert.ok(blockedLesson.body.errors?.includes('LESSON_IN_USE'));
+  const blockedQuestion = await call(`/api/admin/questions/${questionId}`, adminToken, { method: 'DELETE' });
+  assert.equal(blockedQuestion.status, 409);
+  const [[destination]] = await testPool.execute<Array<RowDataPacket & { id: number }>>(
+    "SELECT id FROM stages WHERE code = 'stage-2'",
+  );
+  const blockedMove = await call(`/api/admin/lessons/${lessonId}`, adminToken, {
+    method: 'PATCH', body: { stage_id: destination.id },
+  });
+  assert.equal(blockedMove.status, 409);
 
   interface CountRow extends RowDataPacket { total: number }
   const [progressRows] = await testPool.execute<CountRow[]>(
     'SELECT COUNT(*) AS total FROM progress WHERE lesson_id = ?',
     [lessonId],
   );
-  assert.equal(Number(progressRows[0].total), 0);
+  assert.equal(Number(progressRows[0].total), 1);
+  await testPool.execute('DELETE FROM progress WHERE lesson_id = ? AND user_id = ?', [lessonId, learnerId]);
+  const moved = await call<{ lesson: { stage_id: number } }>(
+    `/api/admin/lessons/${lessonId}`, adminToken, { method: 'PATCH', body: { stage_id: destination.id } },
+  );
+  assert.equal(moved.status, 200);
+  assert.equal(moved.body.data!.lesson.stage_id, destination.id);
+  const removed = await call(`/api/admin/lessons/${lessonId}`, adminToken, { method: 'DELETE' });
+  assert.equal(removed.status, 200);
   const [questionRows] = await testPool.execute<CountRow[]>(
     'SELECT COUNT(*) AS total FROM questions WHERE lesson_id = ?',
     [lessonId],
@@ -435,6 +470,21 @@ test('shared videos are editable by admins and visible to every learner', async 
     body: { topic: 'Hack' },
   });
   assert.equal(learnerPatch.status, 403);
+
+  await testPool.execute(
+    'INSERT INTO video_progress (user_id, video_id, watched_seconds) VALUES (?, ?, 10)',
+    [learnerId, videoId],
+  );
+  const inUse = await call(`/api/admin/videos/${videoId}`, adminToken, { method: 'DELETE' });
+  assert.equal(inUse.status, 409);
+  assert.ok(inUse.body.errors?.includes('VIDEO_IN_USE'));
+  assert.equal((await call(`/api/admin/videos/${videoId}/unpublish`, adminToken, { method: 'POST' })).status, 200);
+  const [[progress]] = await testPool.execute<Array<RowDataPacket & { watched_seconds: number }>>(
+    'SELECT watched_seconds FROM video_progress WHERE user_id = ? AND video_id = ?',
+    [learnerId, videoId],
+  );
+  assert.equal(progress.watched_seconds, 10);
+  await testPool.execute('DELETE FROM video_progress WHERE user_id = ? AND video_id = ?', [learnerId, videoId]);
 
   const removed = await call(`/api/admin/videos/${videoId}`, adminToken, { method: 'DELETE' });
   assert.equal(removed.status, 200);

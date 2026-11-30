@@ -155,14 +155,18 @@ test('shop items create, list, update, deactivate and delete', async () => {
   assert.equal(listed.status, 200);
   assert.ok(listed.body.data!.items.some((entry) => entry.id === item.id));
 
-  const patched = await call<{ item: { price: number; active: boolean } }>(
+  const patched = await call<{ item: { price: number; active: boolean; style: null } }>(
     `/api/admin/shop-items/${item.id}`,
     adminToken,
-    { method: 'PATCH', body: { price: 150, active: false, unlock_type: 'default', unlock_value: null } },
+    { method: 'PATCH', body: {
+      price: 150, active: false, unlock_type: 'default', unlock_value: null,
+      style: null, booster_kind: null, booster_charges: 0, booster_duration_minutes: 0,
+    } },
   );
   assert.equal(patched.status, 200);
   assert.equal(patched.body.data!.item.price, 150);
   assert.equal(patched.body.data!.item.active, false);
+  assert.equal(patched.body.data!.item.style, null);
 
   const removed = await call<{ deleted: boolean }>(`/api/admin/shop-items/${item.id}`, adminToken, {
     method: 'DELETE',

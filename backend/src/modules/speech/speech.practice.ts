@@ -1,3 +1,5 @@
+import { expandEnglishContractions } from '../../utils/english-text';
+
 export const PAUSE_THRESHOLD_SECONDS = 0.7;
 
 export interface TimedWord {
@@ -13,8 +15,11 @@ interface AlignedWord {
 }
 
 function tokens(text: string): Array<{ word: string; key: string }> {
-  return (text.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) ?? [])
-    .map((word) => ({ word, key: word.normalize('NFKC').toLowerCase().replace(/’/g, "'") }));
+  // Expand contractions first so "I'm" and "I am" line up word for word.
+  // Remaining apostrophes (o'clock, possessives) are dropped from the key.
+  return (expandEnglishContractions(text)
+    .match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? [])
+    .map((word) => ({ word, key: word.normalize('NFKC').toLowerCase().replace(/'/g, '') }));
 }
 
 export function alignWords(expected: string, submitted: string) {

@@ -1,7 +1,9 @@
 # Engorace garage art — full collection
 
 One flat-vector system for all 10 cars and 10 avatar frames sold in the Gara.
-Shop rows keep their existing `id`, `code`, `visual_key` and API.
+The shop uses `visual_key` to resolve the art from [catalog.ts](catalog.ts).
+The 20 rows below describe the car and frame art. The Gara also displays
+other items supplied by the shop API.
 
 ## Review page
 
@@ -15,7 +17,7 @@ Query flags: `?grid=0` turns the grid off, `?anchors=1` shows anchors,
 `?ground=0` hides the ground line. `#cars` and `#frames` jump to a section.
 The page shows every item at 240 / 120 / 48 px on its rarity card colour.
 
-## Catalogue (all ready)
+## Car and frame catalogue
 
 | Slot | Shop id | Code | Visual key | Rarity |
 | --- | ---: | --- | --- | --- |
@@ -91,8 +93,8 @@ Anchors are explicit:
   from `garage/catalog.ts`, unknown keys fall back to the classic car.
 - `AvatarFrame.tsx` composes one SVG per `visualKey` and switches to the
   small ring at `size <= 48`.
-- `CosmeticPreview` and the Gara bay use the new side art without API changes.
-- `gara.css` now has a distinct `--gc-card-legendary` and a full-height frame
+- The shop preview and the Gara bay use the shared side art.
+- `gara.css` has a distinct `--gc-card-legendary` and a full-height frame
   bay override. The garage bay car is 230 px with the 22-unit shadow band
   translated out of view.
 
@@ -106,4 +108,6 @@ npm test
 npm run build
 ```
 
-Preview the catalog at `/cosmetics-preview.html`.
+[Preview the catalogue](http://localhost:5173/cosmetics-preview.html) ·
+[Nameplate asset brief](../../../../public/cosmetics/ASSET-BRIEF.md) ·
+[Cosmetic art credits](../../../../public/cosmetics/CREDITS.md)

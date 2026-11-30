@@ -10,8 +10,8 @@ import {
   Clock,
   Keyboard,
   Microphone,
+  MicrophoneSlash,
   Sparkle,
-  Stop,
   Trash,
   X,
 } from '@phosphor-icons/react'
@@ -442,12 +442,43 @@ export function VoiceOrb({ activeTab, view, enabled, position, onPositionChange,
     recorder.current?.stop()
   }, [])
 
+  // End-of-turn guard: close the mic on its own. Speech is loud relative to
+  // the room, so once the level stays below a share of the recent peak for a
+  // moment we finish; a hard cap makes sure an open mic can never linger,
+  // even in a noisy room where the level never settles.
+  useEffect(() => {
+    if (phase !== 'listening') return
+    const MAX_LISTEN_MS = 8000
+    const SILENCE_MS = 1100
+    const startedAt = performance.now()
+    let peak = 0
+    let lastLoudAt = 0
+    const signal = { level: 0, pitch: 0, bands: new Float32Array(5) }
+    const id = window.setInterval(() => {
+      if (!meter.ready()) return
+      meter.readSignal(signal)
+      const now = performance.now()
+      const level = signal.level
+      peak = Math.max(peak * 0.99, level)
+      const loudAbove = Math.max(0.12, peak * 0.5)
+      if (level > loudAbove) lastLoudAt = now
+      if (peak > 0.15 && lastLoudAt > 0 && now - lastLoudAt >= SILENCE_MS) {
+        stopListening()
+        return
+      }
+      if (now - startedAt >= MAX_LISTEN_MS) stopListening()
+    }, 80)
+    return () => window.clearInterval(id)
+  }, [meter, phase, stopListening])
+
   /** Streams mic audio and retains a clip for fallback. */
   const beginBackendListening = useCallback(() => {
     if (!recorder.current) {
       recorder.current = createRecorder({
         onStream: (stream) => {
           setMicDenied(false)
+          // Drive the bars from the learner's own voice while recording.
+          meter.attach(stream)
           liveSpeech.current?.attach(stream)
         },
         onStopping: () => {
@@ -597,6 +628,14 @@ export function VoiceOrb({ activeTab, view, enabled, position, onPositionChange,
     }
   }, [beginListening, cancelWork, hasPlayback, onViewChange, openTyping, phase, speechAvailable, stopListening, stopSpeech, streamingReply])
 
+  /** The right-hand button inside a live turn always cuts the mic or answer. */
+  const endVoiceTurn = useCallback(() => {
+    if (hasPlayback) stopSpeech()
+    else if (streamingReply) { cancelWork(); setPhase('idle') }
+    else if (phase === 'listening') stopListening()
+    else if (phase === 'thinking') { cancelWork(); setPhase('idle') }
+  }, [cancelWork, hasPlayback, phase, stopListening, stopSpeech, streamingReply])
+
   useEffect(() => {
     if (!enabled || (view && view !== 'ask')) return
     const onKeyDown = (event: KeyboardEvent) => {
@@ -741,6 +780,7 @@ export function VoiceOrb({ activeTab, view, enabled, position, onPositionChange,
   const keepActionCards = latestActions.length > 1 || pendingSuggestion !== null
   const waitingForReply = phase === 'thinking' && !streamingReply
   const replying = hasPlayback || streamingReply
+  const inVoiceTurn = phase === 'listening' || phase === 'thinking' || replying
   const audioActivity = playbackState === 'playing' ? 'speaking' : playbackState
   const activity = streamingReply ? 'speaking' : phase === 'idle' ? audioActivity : phase
   const micUnavailable = speechAvailable === false || micDenied
@@ -751,6 +791,11 @@ export function VoiceOrb({ activeTab, view, enabled, position, onPositionChange,
     loading: t.voiceReading,
     speaking: t.voiceReading,
   }[activity]
+  const cardStatus = typing
+    ? t.voiceTyping
+    : activity === 'idle' && !micUnavailable
+      ? t.buddySubtitle
+      : activityLabel
   const voiceState: VoiceState = typing ? 'typing'
     : activity === 'loading' ? 'speaking'
       : activity === 'idle' && micUnavailable ? 'unavailable' : activity
@@ -758,6 +803,10 @@ export function VoiceOrb({ activeTab, view, enabled, position, onPositionChange,
     : activity === 'loading' ? t.voicePreparingSpeech : activityLabel
   const idleAction = micDenied ? t.voiceMicEnable : t.voiceAskByText
   const stopLabel = hasPlayback ? t.voiceInterrupt : streamingReply ? t.voiceStopReply : t.voiceStopRecording
+  const endTurnLabel = hasPlayback ? t.voiceInterrupt
+    : streamingReply ? t.voiceStopReply
+      : phase === 'listening' ? t.voiceStopRecording
+        : t.voiceStopReply
   const canStopVoice = phase === 'listening' || replying
   const showVoiceCard = view === 'ask' || (!view && hasDockLine)
   if (!enabled) return null
@@ -779,7 +828,13 @@ export function VoiceOrb({ activeTab, view, enabled, position, onPositionChange,
               }}>
               <header className="voice-card-head">
                 <span className="voice-card-avatar" aria-hidden="true"><TurboMascot portrait /></span>
-                <h2 id={cardTitleId}>{t.voiceAgentName}</h2>
+                <div className="voice-card-meta">
+                  <h2 id={cardTitleId}>{t.voiceAgentName}</h2>
+                  <span className="voice-card-status" data-state={voiceState}>
+                    <i aria-hidden="true" />
+                    {cardStatus}
+                  </span>
+                </div>
                 <button type="button" className="buddy-icon-btn voice-card-close" onClick={closeVoiceCard} aria-label={t.buddyClose}>
                   <span aria-hidden="true"><X size={16} weight="bold" /></span>
                 </button>
@@ -912,6 +967,8 @@ export function VoiceOrb({ activeTab, view, enabled, position, onPositionChange,
               }}>
                 <input ref={inputRef} type="text" value={question} onChange={(event) => setQuestion(event.target.value)}
                   placeholder={t.voicePillPlaceholder} aria-label={t.voicePillPlaceholder} maxLength={2000} />
+                <button type="button" className="voice-pill-esc" onClick={leaveTyping}
+                  aria-label={t.voiceCancelTyping} title={t.voiceCancelTyping}>Esc</button>
                 <button type="submit" className="voice-pill-send" disabled={!question.trim()}
                   aria-label={t.voiceSend} title={t.voiceSend}>
                   <ArrowUp size={20} weight="bold" aria-hidden="true" />
@@ -926,10 +983,10 @@ export function VoiceOrb({ activeTab, view, enabled, position, onPositionChange,
                   {activity === 'idle' && voiceReady && <kbd>Space</kbd>}
                   {voiceState === 'unavailable' && <span className="voice-pill-hint">{micDenied ? t.voiceMicEnable : t.voiceTypeShort}</span>}
                 </button>
-                {replying ? (
-                  <button type="button" className="voice-type-trigger"
-                    onClick={() => { orbRef.current?.focus(); toggleVoice() }} aria-label={stopLabel} title={stopLabel}>
-                    <Stop size={16} weight="fill" aria-hidden="true" />
+                {inVoiceTurn ? (
+                  <button type="button" className="voice-type-trigger is-end"
+                    onClick={() => { orbRef.current?.focus(); endVoiceTurn() }} aria-label={endTurnLabel} title={endTurnLabel}>
+                    <MicrophoneSlash size={18} weight="bold" aria-hidden="true" />
                   </button>
                 ) : (
                   <button ref={typingTriggerRef} type="button" className="voice-type-trigger"

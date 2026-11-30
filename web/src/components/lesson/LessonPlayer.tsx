@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { ArrowClockwise, SpeakerHigh, X } from '@phosphor-icons/react'
+import { ArrowClockwise, BookOpen, Microphone, Pause, PencilSimple, Play, SpeakerHigh, X } from '@phosphor-icons/react'
 import { useI18n } from '../../i18n'
 import { speakText, stopSpeaking } from '../../utils/speech'
 import { SpeakingPractice } from './SpeakingPractice'
@@ -126,11 +126,38 @@ function IconRedo() {
 
 type ExerciseKind = 'NGHE' | 'ĐỌC' | 'VIẾT' | 'NÓI'
 
+/** Chip colour per skill, taken from the reference mockup. */
+const KIND_COLOR: Record<ExerciseKind, string> = {
+  NGHE: '#19B6F0',
+  NÓI: '#FF9F2E',
+  ĐỌC: '#38C98A',
+  VIẾT: '#A78BFA',
+}
+
 function kindOf(type: string): ExerciseKind {
   if (type === 'speaking') return 'NÓI'
   if (type === 'listening' || type === 'listen_choice') return 'NGHE'
   if (type === 'multiple_choice' || type === 'fill_choice') return 'ĐỌC'
   return 'VIẾT'
+}
+
+/** The skill glyph drawn inside the coloured chip. */
+function KindIcon({ kind }: { kind: ExerciseKind }) {
+  if (kind === 'NGHE') return <SpeakerHigh size={15} weight="bold" aria-hidden="true" />
+  if (kind === 'NÓI') return <Microphone size={15} weight="bold" aria-hidden="true" />
+  if (kind === 'ĐỌC') return <BookOpen size={15} weight="bold" aria-hidden="true" />
+  return <PencilSimple size={15} weight="bold" aria-hidden="true" />
+}
+
+/**
+ * The one-line heading above a question. Listening and word-order tasks carry
+ * their instruction in the question text; the other answer types get one here.
+ */
+function instructionFor(type: Question['question_type'], text: string): string | null {
+  if (type === 'listening' || type === 'word_order') return text
+  if (type === 'listen_choice') return 'Nghe và chọn đáp án đúng'
+  if (type === 'fill_blank' || type === 'translate') return 'Viết câu trả lời bằng tiếng Anh'
+  return null
 }
 
 /** `m:ss` clock for the audio player. */
@@ -195,6 +222,7 @@ function QuestionBody({
   const [playing, setPlaying] = useState(false)
   const [audioTime, setAudioTime] = useState(0)
   const [audioLength, setAudioLength] = useState(0)
+  const [slow, setSlow] = useState(false)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const actionRef = useRef<HTMLButtonElement | null>(null)
   // QuestionBody is keyed per question, so mount time is the moment the
@@ -211,6 +239,12 @@ function QuestionBody({
     }
   }, [isSpeaking])
 
+  // "Chậm" plays the clip at 0.7× so learners can catch each sound.
+  useEffect(() => {
+    const audio = audioRef.current
+    if (audio) audio.playbackRate = slow ? 0.7 : 1
+  }, [slow, question.audio_url])
+
   const selectedOption = options.find((option) => option.id === selectedOptionId) ?? null
   const selectedWords = selectedWordIds
     .map((wordId) => question.word_bank[wordId])
@@ -222,6 +256,11 @@ function QuestionBody({
       : input.trim()
   const ready = answer.length > 0
   const kind = kindOf(question.question_type)
+  const instruction = isSpeaking
+    ? (isTypingSpeech ? null : 'Nghe mẫu rồi đọc lại câu sau')
+    : instructionFor(question.question_type, question.question_text)
+  const showSentence = isSpeaking && !isTypingSpeech
+  const showPrompt = isOptions || (isSpeaking && isTypingSpeech)
   const hasAudio = question.question_type === 'listening' || question.question_type === 'listen_choice'
   const highlightedCorrect = (option: AnswerOption) => (
     checked && feedback !== null && feedback.correct_answer === option.answer_text
@@ -233,6 +272,7 @@ function QuestionBody({
   function toggleAudio() {
     const audio = audioRef.current
     if (!audio) return
+    audio.playbackRate = slow ? 0.7 : 1
     if (audio.paused) {
       if (audio.ended || audio.currentTime >= audio.duration - 0.05) audio.currentTime = 0
       void audio.play().catch(() => setInlineError('Không phát được âm thanh của câu này.'))
@@ -244,6 +284,7 @@ function QuestionBody({
   function replayAudio() {
     const audio = audioRef.current
     if (!audio) return
+    audio.playbackRate = slow ? 0.7 : 1
     audio.currentTime = 0
     void audio.play().catch(() => setInlineError('Không phát được âm thanh của câu này.'))
   }
@@ -362,59 +403,15 @@ function QuestionBody({
       <main className="lesson-stage">
         <div className="lesson-stage-inner">
           <div className="lesson-tags">
-            <span className="lesson-chip">{kind}</span>
+            <span className="lesson-chip is-kind" style={{ background: KIND_COLOR[kind] }}>
+              <KindIcon kind={kind} />
+              {kind}
+            </span>
             {attempt > 1 && <span className="lesson-redo-chip">Làm lại lần {attempt}</span>}
             <span className="lesson-topic">{lessonTitle}</span>
           </div>
 
-          <h1 className="lesson-prompt">{isTypingSpeech ? t.speakingListenAndType : prompt}</h1>
-
-          {isSpeaking && (
-            <div className="speaking-practice">
-              <button type="button" className="speaking-control" disabled={speakingBusy}
-                onClick={() => {
-                  setInlineError(null)
-                  if (question.audio_url) {
-                    replayAudio()
-                  } else if (!speakText(question.question_text, 'en')) {
-                    setInlineError(t.speakingSampleError)
-                  }
-                }}>
-                <SpeakerHigh size={18} aria-hidden="true" /> {t.speakingListen}
-              </button>
-              {question.audio_url && <audio ref={audioRef} src={question.audio_url} preload="none" />}
-              {isTypingSpeech ? (
-                <div className="speaking-mode">
-                  <span>{t.speakingMuted(formatSeconds(Math.ceil(remainingMs / 1000)))}</span>
-                  <button type="button" className="speaking-control" onClick={() => setMuted(false)}>{t.speakingResume}</button>
-                </div>
-              ) : (
-                <>
-                  <SpeakingPractice
-                    sample={question.question_text}
-                    disabled={checked || checking}
-                    onStart={() => {
-                      audioRef.current?.pause()
-                      stopSpeaking()
-                      setInlineError(null)
-                      setSpokenAnswer('')
-                    }}
-                    onBusyChange={setSpeakingBusy}
-                    onResult={({ transcript }) => {
-                      setSpokenAnswer(transcript)
-                      void checkAnswer(transcript)
-                    }}
-                  />
-                  {!checked && !checking && (
-                    <button type="button" className="speaking-control" onClick={() => {
-                      setSpeakingBusy(false)
-                      setMuted(true)
-                    }}>{t.speakingMute}</button>
-                  )}
-                </>
-              )}
-            </div>
-          )}
+          {instruction && <p className="lesson-instruction">{instruction}</p>}
 
           {hasAudio && (
             question.audio_url ? (
@@ -430,39 +427,115 @@ function QuestionBody({
                     setAudioTime(0)
                   }}
                   onTimeUpdate={(event) => setAudioTime(event.currentTarget.currentTime)}
-                  onLoadedMetadata={(event) => setAudioLength(event.currentTarget.duration)}
+                  onLoadedMetadata={(event) => {
+                    event.currentTarget.playbackRate = slow ? 0.7 : 1
+                    setAudioLength(event.currentTarget.duration)
+                  }}
                 />
-                <button
-                  type="button"
-                  className="lesson-audio-play"
-                  onClick={toggleAudio}
-                  aria-label={playing ? 'Tạm dừng' : 'Nghe đoạn hội thoại'}
-                >
-                  {playing
-                    ? <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 3h4v12H4zM10 3h4v12h-4z" fill="currentColor" /></svg>
-                    : <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M5 3l10 6-10 6z" fill="currentColor" /></svg>}
-                </button>
-                <div className="lesson-audio-body">
-                  <span className="lesson-audio-label">Nghe đoạn hội thoại</span>
-                  <div className="lesson-audio-track">
-                    <span style={{ width: `${audioLength ? (audioTime / audioLength) * 100 : 0}%` }} />
-                  </div>
+                <div className="lesson-audio-row">
+                  <button
+                    type="button"
+                    className="lesson-audio-play"
+                    onClick={toggleAudio}
+                    aria-label={playing ? 'Tạm dừng' : 'Nghe đoạn hội thoại'}
+                  >
+                    {playing
+                      ? <Pause size={34} weight="fill" aria-hidden="true" />
+                      : <Play size={34} weight="fill" aria-hidden="true" />}
+                  </button>
+                  <button
+                    type="button"
+                    className={`lesson-audio-slow${slow ? ' is-on' : ''}`}
+                    aria-pressed={slow}
+                    onClick={() => setSlow((value) => !value)}
+                  >
+                    Chậm
+                  </button>
+                  <span className="lesson-audio-time">
+                    {formatSeconds(audioTime)} / {formatSeconds(audioLength)}
+                  </span>
+                  <button
+                    type="button"
+                    className="lesson-audio-replay"
+                    onClick={replayAudio}
+                    aria-label="Nghe lại từ đầu"
+                  >
+                    <ArrowClockwise size={16} weight="bold" />
+                  </button>
                 </div>
-                <span className="lesson-audio-time">
-                  {formatSeconds(audioTime)} / {formatSeconds(audioLength)}
-                </span>
-                <button
-                  type="button"
-                  className="lesson-audio-replay"
-                  onClick={replayAudio}
-                  aria-label="Nghe lại từ đầu"
-                >
-                  <ArrowClockwise size={16} weight="bold" />
-                </button>
+                <div className="lesson-audio-track">
+                  <span style={{ width: `${audioLength ? (audioTime / audioLength) * 100 : 0}%` }} />
+                </div>
               </div>
             ) : (
-              <p className="lesson-audio-note">Câu này chưa có âm thanh.</p>
+              <p className="lesson-nope">Câu này chưa có âm thanh.</p>
             )
+          )}
+
+          {showSentence && <p className="lesson-sentence">{question.question_text}</p>}
+
+          {showPrompt && (
+            isSpeaking
+              ? <p className="lesson-prompt">{t.speakingListenAndType}</p>
+              : <h1 className="lesson-prompt">{prompt}</h1>
+          )}
+
+          {isSpeaking && (
+            <div className="speaking-practice">
+              <button
+                type="button"
+                className="speaking-sample"
+                disabled={speakingBusy}
+                onClick={() => {
+                  setInlineError(null)
+                  if (question.audio_url) {
+                    replayAudio()
+                  } else if (!speakText(question.question_text, 'en')) {
+                    setInlineError(t.speakingSampleError)
+                  }
+                }}
+              >
+                <SpeakerHigh size={18} weight="bold" aria-hidden="true" /> {t.speakingListen}
+              </button>
+              {question.audio_url && <audio ref={audioRef} src={question.audio_url} preload="none" />}
+              {isTypingSpeech ? (
+                <div className="speaking-mode">
+                  <span>{t.speakingMuted(formatSeconds(Math.ceil(remainingMs / 1000)))}</span>
+                  <button type="button" className="speaking-control" onClick={() => setMuted(false)}>{t.speakingResume}</button>
+                </div>
+              ) : (
+                <>
+                  <SpeakingPractice
+                    variant="disc"
+                    sample={question.question_text}
+                    disabled={checked || checking}
+                    onStart={() => {
+                      audioRef.current?.pause()
+                      stopSpeaking()
+                      setInlineError(null)
+                      setSpokenAnswer('')
+                    }}
+                    onBusyChange={setSpeakingBusy}
+                    onResult={({ transcript }) => {
+                      setSpokenAnswer(transcript)
+                      void checkAnswer(transcript)
+                    }}
+                  />
+                  {!checked && !checking && (
+                    <button
+                      type="button"
+                      className="lesson-nope is-action"
+                      onClick={() => {
+                        setSpeakingBusy(false)
+                        setMuted(true)
+                      }}
+                    >
+                      {t.speakingMute}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           )}
 
           {isOptions && (
@@ -526,17 +599,20 @@ function QuestionBody({
                     {selectedWordIds.length === 0 ? (
                       <span className="lesson-word-placeholder">Chạm các từ bên dưới để xếp câu.</span>
                     ) : (
-                      selectedWordIds.map((wordId, position) => (
-                        <button
-                          key={`${wordId}-${position}`}
-                          type="button"
-                          className="lesson-word is-selected"
-                          onClick={() => removeWord(wordId)}
-                          disabled={checked}
-                        >
-                          {question.word_bank[wordId]}
-                        </button>
-                      ))
+                      <>
+                        {selectedWordIds.map((wordId, position) => (
+                          <button
+                            key={`${wordId}-${position}`}
+                            type="button"
+                            className="lesson-word is-selected"
+                            onClick={() => removeWord(wordId)}
+                            disabled={checked}
+                          >
+                            {question.word_bank[wordId]}
+                          </button>
+                        ))}
+                        {!checked && <span className="lesson-word-slot" aria-hidden="true" />}
+                      </>
                     )}
                   </div>
                   {selectedWordIds.length > 0 && !checked && (
@@ -545,19 +621,21 @@ function QuestionBody({
                     </button>
                   )}
                   <div className="lesson-word-bank">
-                    {wordOrder
-                      .filter((wordId) => !selectedWordIds.includes(wordId))
-                      .map((wordId) => (
+                    {wordOrder.map((wordId) => {
+                      const used = selectedWordIds.includes(wordId)
+                      return (
                         <button
                           key={wordId}
                           type="button"
-                          className="lesson-word"
+                          className={`lesson-word${used ? ' is-used' : ''}`}
                           onClick={() => addWord(wordId)}
-                          disabled={checked}
+                          disabled={checked || used}
+                          aria-hidden={used || undefined}
                         >
                           {question.word_bank[wordId]}
                         </button>
-                      ))}
+                      )
+                    })}
                   </div>
                 </>
               ) : (
@@ -620,7 +698,7 @@ function QuestionBody({
           <button
             ref={actionRef}
             type="button"
-            className={`lesson-cta ${verdictTone === 'correct' ? 'is-next' : verdictTone === 'wrong' ? 'is-warn' : 'is-check'}`}
+            className={`lesson-cta ${verdictTone === 'correct' ? 'is-next' : verdictTone === 'wrong' ? 'is-stop' : 'is-check'}`}
             onClick={handleAction}
             disabled={checking || speakingBusy || (!checked && !ready)}
           >

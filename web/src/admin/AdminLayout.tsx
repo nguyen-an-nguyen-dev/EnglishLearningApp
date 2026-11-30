@@ -26,21 +26,22 @@ import { interceptLink, navigate } from '../utils/browserNavigation'
 export type { AdminViewId } from './adminRoute'
 
 export function AdminLayout({ view, onLogoutDone }: { view: AdminViewId; onLogoutDone: () => void }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
+  const vi = lang === 'vi'
   const { user, logout } = useAuth()
   const setView = (next: AdminViewId) => navigate(adminPath(next))
 
   const items: Array<{ id: AdminViewId; label: string; short: string; icon: typeof GridFour }> = [
-    { id: 'overview', label: t.consoleNavOverview, short: 'Tổng quan', icon: GridFour },
-    { id: 'content', label: t.consoleNavContent, short: 'Nội dung', icon: Flag },
+    { id: 'overview', label: t.consoleNavOverview, short: t.consoleNavOverview, icon: GridFour },
+    { id: 'content', label: t.consoleNavContent, short: vi ? 'Nội dung' : 'Content', icon: Flag },
     { id: 'videos', label: t.consoleNavVideos, short: 'Video', icon: VideoCamera },
-    { id: 'shop', label: 'Cửa hàng', short: 'Shop', icon: Storefront },
-    { id: 'arena', label: 'Đấu trường', short: 'Arena', icon: Sword },
-    { id: 'users', label: 'Người dùng', short: 'User', icon: UsersThree },
-    { id: 'stats', label: t.consoleNavStats, short: 'Thống kê', icon: ChartBar },
+    { id: 'shop', label: vi ? 'Cửa hàng' : 'Shop', short: 'Shop', icon: Storefront },
+    { id: 'arena', label: vi ? 'Đấu trường' : 'Arena', short: 'Arena', icon: Sword },
+    { id: 'users', label: vi ? 'Người dùng' : 'Users', short: vi ? 'Người dùng' : 'Users', icon: UsersThree },
+    { id: 'stats', label: t.consoleNavStats, short: t.consoleNavStats, icon: ChartBar },
   ]
 
-  const today = new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit' })
+  const today = new Date().toLocaleDateString(vi ? 'vi-VN' : 'en-GB', { weekday: 'long', day: '2-digit', month: '2-digit' })
   const todayLabel = today.charAt(0).toUpperCase() + today.slice(1)
 
   function handleLogout() {
@@ -104,19 +105,11 @@ export function AdminLayout({ view, onLogoutDone }: { view: AdminViewId; onLogou
         <header className="admin-topbar">
           <div className="admin-topbar-copy">
             <h1>{items.find((i) => i.id === view)?.label}</h1>
-            <p>
-              {view === 'overview' && t.consoleOverviewDesc}
-              {view === 'content' && t.adminDesc}
-              {view === 'videos' && t.adminVideoDialogDesc}
-              {view === 'shop' && 'Quản lý vật phẩm Gara, giá, độ hiếm và hiệu ứng tiêu hao.'}
-              {view === 'arena' && 'Quản lý từ vựng dùng để sinh câu hỏi Word Battle.'}
-              {view === 'users' && 'Quản lý tiến độ người học mà không đụng tới mật khẩu hay thông tin đăng nhập.'}
-              {view === 'stats' && 'Theo dõi người học, giữ chân và hiệu suất nội dung.'}
-            </p>
+            {view === 'overview' && <p>{t.consoleOverviewDesc}</p>}
           </div>
           <div className="admin-topbar-actions">
             <span className="admin-topbar-date">{todayLabel}</span>
-            <span className="admin-role">Quản trị viên</span>
+            <span className="admin-role">{vi ? 'Quản trị viên' : 'Administrator'}</span>
             <button type="button" className="admin-btn" onClick={handleLogout}>
               <SignOut size={15} /> {t.consoleLogout}
             </button>
