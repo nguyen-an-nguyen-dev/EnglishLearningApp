@@ -5,9 +5,9 @@ import { useAppTheme } from '@/contexts/theme-context';
 import { interceptArenaNavigation } from '@/services/arena-navigation';
 
 const tabSymbols = {
-  learning: { ios: 'map.fill', android: 'map', web: 'map' },
+  learning: { ios: 'book.fill', android: 'menu_book', web: 'menu_book' },
   ranking: { ios: 'trophy.fill', android: 'emoji_events', web: 'emoji_events' },
-  video: { ios: 'play.rectangle.fill', android: 'video_library', web: 'video_library' },
+  video: { ios: 'play.rectangle.fill', android: 'smart_display', web: 'smart_display' },
   translate: { ios: 'character.bubble.fill', android: 'translate', web: 'translate' },
   arena: { ios: 'bolt.fill', android: 'bolt', web: 'bolt' },
   gara: { ios: 'storefront.fill', android: 'storefront', web: 'storefront' },
@@ -29,54 +29,45 @@ export default function TabLayout() {
       })}
       screenOptions={{
         headerShown: false,
+        tabBarLabelPosition: 'below-icon',
         tabBarActiveTintColor: colors.tabIconSelected,
         tabBarInactiveTintColor: colors.tabIconDefault,
         tabBarStyle: {
           height: 68,
+          paddingHorizontal: 6,
           paddingTop: 7,
           paddingBottom: 7,
-          backgroundColor: colors.cardBackground,
+          backgroundColor: colors.tabBarBackground,
           borderTopColor: colors.border,
+        },
+        tabBarItemStyle: {
+          flex: 1,
+          minWidth: 0,
+          alignItems: 'center',
+          justifyContent: 'center',
         },
         tabBarLabelStyle: {
           fontSize: 10,
           fontWeight: '700',
+          textAlign: 'center',
         },
       }}
     >
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Học tập',
+          title: 'Học Tập',
           tabBarIcon: ({ color }) => (
-            <SymbolView name={tabSymbols.learning} tintColor={color} size={22} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="arena"
-        options={{
-          title: 'Thi đua',
-          tabBarIcon: ({ color }) => (
-            <SymbolView name={tabSymbols.arena} tintColor={color} size={22} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="ranking"
-        options={{
-          title: 'Xếp hạng',
-          tabBarIcon: ({ color }) => (
-            <SymbolView name={tabSymbols.ranking} tintColor={color} size={22} />
+            <SymbolView name={tabSymbols.learning} tintColor={color} size={21} />
           ),
         }}
       />
       <Tabs.Screen
         name="talk"
         options={{
-          title: 'Học video',
+          title: 'Video',
           tabBarIcon: ({ color }) => (
-            <SymbolView name={tabSymbols.video} tintColor={color} size={22} />
+            <SymbolView name={tabSymbols.video} tintColor={color} size={21} />
           ),
         }}
       />
@@ -85,7 +76,25 @@ export default function TabLayout() {
         options={{
           title: 'Dịch',
           tabBarIcon: ({ color }) => (
-            <SymbolView name={tabSymbols.translate} tintColor={color} size={22} />
+            <SymbolView name={tabSymbols.translate} tintColor={color} size={21} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="arena"
+        options={{
+          title: 'Thi Đua',
+          tabBarIcon: ({ color }) => (
+            <SymbolView name={tabSymbols.arena} tintColor={color} size={21} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="ranking"
+        options={{
+          title: 'Xếp Hạng',
+          tabBarIcon: ({ color }) => (
+            <SymbolView name={tabSymbols.ranking} tintColor={color} size={21} />
           ),
         }}
       />
@@ -94,16 +103,16 @@ export default function TabLayout() {
         options={{
           title: 'Gara',
           tabBarIcon: ({ color }) => (
-            <SymbolView name={tabSymbols.gara} tintColor={color} size={22} />
+            <SymbolView name={tabSymbols.gara} tintColor={color} size={21} />
           ),
         }}
       />
       <Tabs.Screen
         name="settings"
         options={{
-          title: 'Hồ sơ',
+          title: 'Profile',
           tabBarIcon: ({ color }) => (
-            <SymbolView name={tabSymbols.settings} tintColor={color} size={22} />
+            <SymbolView name={tabSymbols.settings} tintColor={color} size={21} />
           ),
         }}
       />
