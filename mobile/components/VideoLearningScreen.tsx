@@ -26,6 +26,7 @@ import { useSetBuddyVideoPage } from '@/contexts/buddy-video-context';
 import { routeId } from '@/services/aiDestinations';
 import { translateText } from '@/services/translations';
 import {
+  completeVideo,
   deleteSavedWord,
   deleteVideo,
   getSavedWords,
@@ -34,6 +35,7 @@ import {
   importVideo,
   saveVideoProgress,
   saveWord,
+  type CompleteVideoResult,
   type SavedWord,
   type VideoAnalysisModel,
   type VideoLessonDetail,
@@ -252,6 +254,8 @@ export default function VideoLearningScreen() {
   const [segmentIndex, setSegmentIndex] = useState(0);
   const [answer, setAnswer] = useState('');
   const [practiceFinished, setPracticeFinished] = useState(false);
+  const [completionState, setCompletionState] = useState<'idle' | 'saving' | 'failed'>('idle');
+  const [completion, setCompletion] = useState<CompleteVideoResult | null>(null);
   const [playToken, setPlayToken] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [appActive, setAppActive] = useState(true);
@@ -271,6 +275,7 @@ export default function VideoLearningScreen() {
   const videoIdRef = useRef<number | null>(null);
   const durationRef = useRef(0);
   const savingProgressRef = useRef(false);
+  const completingVideos = useRef(new Set<number>());
   const detailRequest = useRef(0);
 
   const palette = useMemo(() => ({
@@ -310,37 +315,39 @@ export default function VideoLearningScreen() {
     return () => clearTimeout(timer);
   }, [notice]);
 
+  const applyProgress = useCallback((id: number, result: CompleteVideoResult) => {
+    if (videoIdRef.current === id) {
+      savedWatchRef.current = Math.max(savedWatchRef.current, result.progress.watched_seconds);
+      watchRef.current = Math.max(watchRef.current, savedWatchRef.current);
+      setWatchedSeconds(watchRef.current);
+      setProgressError(null);
+    }
+    setVideos((current) => current.map((item) => item.id === id && (!item.progress?.completed || result.progress.completed)
+      ? { ...item, progress: result.progress }
+      : item));
+    if (result.progress.completed) {
+      setVideo((current) => current?.id === id ? { ...current, progress: result.progress } : current);
+    }
+    if (result.xp_earned > 0) {
+      setNotice(`Hoàn thành video! Bạn nhận được +${result.xp_earned} XP.`);
+    }
+  }, []);
+
   const persistProgress = useCallback(async () => {
     const currentVideoId = videoIdRef.current;
     const seconds = Math.min(durationRef.current, Math.floor(watchRef.current));
     if (!currentVideoId || seconds <= savedWatchRef.current || savingProgressRef.current) return;
     savingProgressRef.current = true;
     try {
-      const result = await saveVideoProgress(currentVideoId, seconds);
-      if (videoIdRef.current === currentVideoId) {
-        savedWatchRef.current = result.progress.watched_seconds;
-      }
-      setProgressError(null);
-      if (videoIdRef.current === currentVideoId) {
-        setWatchedSeconds(result.progress.watched_seconds);
-      }
-      setVideos((current) => current.map((item) => item.id === currentVideoId
-        ? { ...item, progress: result.progress }
-        : item));
-      if (result.progress.completed) {
-        setVideo((current) => current && current.id === currentVideoId
-          ? { ...current, progress: result.progress }
-          : current);
-      }
-      if (result.xp_earned > 0) {
-        setNotice(`Hoàn thành video! Bạn nhận được +${result.xp_earned} XP.`);
-      }
+      applyProgress(currentVideoId, await saveVideoProgress(currentVideoId, seconds));
     } catch (saveError) {
-      setProgressError(saveError instanceof Error ? saveError.message : 'Chưa lưu được tiến độ. Hãy thử lại.');
+      if (videoIdRef.current === currentVideoId) {
+        setProgressError(saveError instanceof Error ? saveError.message : 'Chưa lưu được tiến độ. Hãy thử lại.');
+      }
     } finally {
       savingProgressRef.current = false;
     }
-  }, []);
+  }, [applyProgress]);
 
   useEffect(() => {
     if (screen !== 'detail' || !video) return;
@@ -372,9 +379,12 @@ export default function VideoLearningScreen() {
     setDetailLoading(true);
     setError(null);
     setVideo(null);
+    setProgressError(null);
     setAnswer('');
     setSegmentIndex(0);
     setPracticeFinished(false);
+    setCompletionState('idle');
+    setCompletion(null);
     setPlayToken(0);
     setPlaying(false);
     setPlayerError(null);
@@ -543,12 +553,30 @@ export default function VideoLearningScreen() {
     }
   }
 
+  async function submitCompletion(detail: VideoLessonDetail) {
+    if (completingVideos.current.has(detail.id)) return;
+    completingVideos.current.add(detail.id);
+    setCompletionState('saving');
+    try {
+      const result = await completeVideo(detail.id, detail.duration_seconds);
+      applyProgress(detail.id, result);
+      if (videoIdRef.current === detail.id) {
+        setCompletion(result);
+        setCompletionState('idle');
+      }
+    } catch {
+      if (videoIdRef.current === detail.id) setCompletionState('failed');
+    } finally {
+      completingVideos.current.delete(detail.id);
+    }
+  }
+
   function nextSegment() {
     if (!isComplete || !video) return;
     if (segmentIndex + 1 >= video.segments.length) {
       setPlaying(false);
       setPracticeFinished(true);
-      void persistProgress();
+      void submitCompletion(video);
       return;
     }
     setSegmentIndex((index) => index + 1);
@@ -633,12 +661,34 @@ export default function VideoLearningScreen() {
               <Text style={{ fontSize: 44, textAlign: 'center' }}>🏆</Text>
               <Text style={[styles.eyebrow, { color: palette.tint, textAlign: 'center' }]}>BÀI LUYỆN HOÀN TẤT</Text>
               <Text style={[styles.pageTitle, { color: palette.text, textAlign: 'center' }]}>Bạn đã hoàn thành {video.segments.length} câu!</Text>
-              <Text style={[styles.description, { color: palette.muted, textAlign: 'center' }]}>Tiếp tục nghe và luyện lại để ghi nhớ tốt hơn.</Text>
+              {completionState === 'saving' && <Text accessibilityLiveRegion="polite" style={{ color: palette.text }}>Đang lưu kết quả…</Text>}
+              {completionState === 'failed' && (
+                <>
+                  <Text accessibilityRole="alert" style={styles.errorText}>Chưa lưu được kết quả bài luyện.</Text>
+                  <Pressable accessibilityRole="button" style={[styles.secondaryButton, { borderColor: palette.border }]}
+                    onPress={() => void submitCompletion(video)}>
+                    <Text style={{ color: palette.tint }}>Thử lưu lại</Text>
+                  </Pressable>
+                </>
+              )}
+              {completion && (
+                <View accessibilityLiveRegion="polite">
+                  <Text style={{ color: palette.text }}>
+                    {completion.already_completed ? 'Bạn đã nhận thưởng cho video này.' : `+${completion.xp_earned} XP · +${completion.rc_earned} RC`}
+                  </Text>
+                  {completion.badges_awarded.map((badge) => (
+                    <Text key={badge.code} style={{ color: palette.text }}>Huy hiệu: {badge.name}</Text>
+                  ))}
+                </View>
+              )}
               <View style={styles.reviewActions}>
-                <Pressable style={[styles.button, { backgroundColor: palette.tint }]} onPress={() => {
+                <Pressable accessibilityRole="button" disabled={completionState === 'saving'}
+                  style={[styles.button, { backgroundColor: palette.tint, opacity: completionState === 'saving' ? 0.55 : 1 }]} onPress={() => {
                   setSegmentIndex(0);
                   setAnswer('');
                   setPracticeFinished(false);
+                  setCompletionState('idle');
+                  setCompletion(null);
                   setPlayToken(0);
                   previousTimeRef.current = null;
                 }}><Text style={styles.buttonText}>Luyện lại từ đầu</Text></Pressable>
@@ -724,6 +774,7 @@ export default function VideoLearningScreen() {
                 </View>
                 <View style={[styles.progressTrack, { backgroundColor: palette.border }]}><View style={[styles.progressFill, { width: `${scriptTokens.length ? (matchedCount / scriptTokens.length) * 100 : 0}%`, backgroundColor: palette.tint }]} /></View>
                 <Pressable
+                  accessibilityRole="button"
                   disabled={!isComplete}
                   onPress={nextSegment}
                   style={[styles.button, { backgroundColor: isComplete ? palette.tint : palette.border }]}

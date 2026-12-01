@@ -16,10 +16,15 @@ import {
 import { useAuth } from '@/contexts/auth-context';
 import Colors from '@/constants/Colors';
 import { useAppTheme, type AppTheme } from '@/contexts/theme-context';
+import LearningWebScreen from '@/components/LearningWebScreen';
 
 type SettingsForm = 'profile' | 'password' | null;
 
 export default function SettingsScreen() {
+  return <LearningWebScreen mode="profile" fallback={<NativeSettingsScreen />} />;
+}
+
+function NativeSettingsScreen() {
   const { user, logout, updateProfile, changePassword } = useAuth();
   const { theme, isDark, error: themeError, setTheme } = useAppTheme();
   const [themeSaveError, setThemeSaveError] = useState<string | null>(null);

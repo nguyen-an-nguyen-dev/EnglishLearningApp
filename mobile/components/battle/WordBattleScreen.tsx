@@ -15,6 +15,9 @@ import {
 } from 'react-native';
 import Colors from '@/constants/Colors';
 import { useAppTheme, type AppTheme } from '@/contexts/theme-context';
+import { arenaImageKey } from '@/learning-web/arena-image-key';
+import { arenaImages } from '@/learning-web/arena-image-assets';
+import { getSocketBaseUrl } from '@/services/api';
 import type { WordBattleScreenProps } from './types';
 
 const NEON = '#00C7FF';
@@ -73,6 +76,7 @@ export function WordBattleScreen({
   const [localError, setLocalError] = useState<string | null>(null);
   const [tilesRowWidth, setTilesRowWidth] = useState(TILE_FALLBACK_WIDTH);
   const progress = useRef(new Animated.Value(0)).current;
+  const [hintQuestion, setHintQuestion] = useState<typeof question>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const revealed = roundEnd !== null;
@@ -96,8 +100,12 @@ export function WordBattleScreen({
       useNativeDriver: false,
     });
     timer.start();
+    const hintTimer = setTimeout(() => setHintQuestion(question), Math.max(0, question.durationMs - 5000));
     // Revealing the answer stops the countdown where it is, so the bar freezes with the result.
-    return () => timer.stop();
+    return () => {
+      clearTimeout(hintTimer);
+      timer.stop();
+    };
   }, [progress, question, roundEnd]);
 
   // On a phone the open keyboard covers the lower part of the tile row, so the reveal closes it
@@ -122,7 +130,9 @@ export function WordBattleScreen({
   const revealTiles = roundEnd ? roundEnd.answer.toUpperCase().split('') : [];
 
   const hintLetters = new Map<number, string>();
-  for (const hint of question?.letterHints ?? []) hintLetters.set(hint.position, hint.letter.toUpperCase());
+  if (hintQuestion === question) {
+    for (const hint of question?.letterHints ?? []) hintLetters.set(hint.position, hint.letter.toUpperCase());
+  }
 
   const cells: Array<{ letter: string; source: TileSource }> = Array.from(
     { length: revealed ? revealTiles.length : question?.letterCount ?? 0 },
@@ -146,6 +156,11 @@ export function WordBattleScreen({
   const tileFont = Math.max(11, Math.round(tileWidth * 0.6));
 
   const barWidth = progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
+  const imageUrl = question?.imageUrl;
+  const imageKey = imageUrl ? arenaImageKey(imageUrl) : undefined;
+  const imageSource = imageKey ? arenaImages[imageKey] : imageUrl ? {
+    uri: imageUrl.startsWith('/media/') ? `${getSocketBaseUrl()}${imageUrl}` : imageUrl,
+  } : undefined;
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
@@ -175,10 +190,10 @@ export function WordBattleScreen({
       </View>
 
       <ScrollView ref={scrollRef} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {question?.imageUrl ? (
+        {imageSource !== undefined ? (
           <Image
             accessibilityLabel="Hình ảnh minh họa cho từ cần đoán"
-            source={{ uri: question.imageUrl }}
+            source={imageSource}
             style={[styles.illustration, { borderColor: colors.border }]}
             resizeMode="cover"
           />

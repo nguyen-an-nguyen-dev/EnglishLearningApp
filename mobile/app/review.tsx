@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Colors from '@/constants/Colors';
+import LearningWebScreen from '@/components/LearningWebScreen';
 import { useAppTheme } from '@/contexts/theme-context';
 import { gradeReviewItem, loadDueReview, type DueReviewItem, type ReviewVerdict } from '@/services/review';
 
@@ -98,6 +99,10 @@ function ReviewCard({ item, last, onAdvance }: { item: DueReviewItem; last: bool
 }
 
 export default function ReviewScreen() {
+  return <LearningWebScreen mode="review" fallback={<NativeReviewScreen />} />;
+}
+
+function NativeReviewScreen() {
   const router = useRouter();
   const { theme } = useAppTheme();
   const colors = Colors[theme];
@@ -111,7 +116,7 @@ export default function ReviewScreen() {
   useEffect(() => {
     let active = true;
     void loadDueReview().then((due) => {
-      if (active) setItems(due);
+      if (active) setItems(due.slice(0, 7));
     }, (reason) => {
       if (active) setError(reason instanceof Error ? reason.message : 'Không tải được bài ôn tập.');
     });

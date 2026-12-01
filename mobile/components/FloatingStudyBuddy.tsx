@@ -20,7 +20,7 @@ import {
 import { useGlobalSearchParams, useRouter, useSegments } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors from '@/constants/Colors';
-import { useAppDialog } from '@/contexts/app-dialog-context';
+import { interceptArenaNavigation } from '@/services/arena-navigation';
 import { useAuth } from '@/contexts/auth-context';
 import { useAppTheme } from '@/contexts/theme-context';
 import { useBuddyVideoPage } from '@/contexts/buddy-video-context';
@@ -161,7 +161,6 @@ export default function FloatingStudyBuddy() {
   const dark = theme === 'dark';
   const { token, user } = useAuth();
   const videoPage = useBuddyVideoPage();
-  const { showAppDialog } = useAppDialog();
   const router = useRouter();
   const segments = useSegments();
   const params = useGlobalSearchParams<{ id?: string }>();
@@ -203,7 +202,7 @@ export default function FloatingStudyBuddy() {
 
   const route = segments.map(String).join('/');
   const inReview = segments.some((segment) => String(segment) === 'review');
-  const routeTab: ChatTab = route.includes('battle')
+  const routeTab: ChatTab = route.includes('battle') || route.includes('arena')
     ? 'compete'
     : route.includes('translate')
       ? 'translate'
@@ -550,22 +549,11 @@ export default function FloatingStudyBuddy() {
       } else router.navigate(href);
     };
 
-    if (route.includes('battle')) {
-      if (destination.href === '/battle') {
-        closeBuddy();
-        return;
-      }
-      showAppDialog({
-        title: 'Rời khỏi trận đấu?',
-        message: 'Chuyển sang hoạt động khác sẽ rời khỏi trận đấu hiện tại.',
-        buttons: [
-          { text: 'Ở lại', style: 'cancel' },
-          { text: 'Rời trận', style: 'destructive', onPress: navigate },
-        ],
-      });
+    if ((route.includes('arena') || route.includes('battle')) && destination.href === '/(tabs)/arena') {
+      closeBuddy();
       return;
     }
-    navigate();
+    if (!interceptArenaNavigation(navigate)) navigate();
   }
 
   const isLeftSide = position.x < width / 2;
@@ -720,8 +708,6 @@ export default function FloatingStudyBuddy() {
                                 >
                                   <Text style={[styles.destinationLabel, { color: colors.text }]}>{destination.label}</Text>
                                 </Pressable>
-                              ) : action.tab === 'shop' || action.kind === 'show_shop_item' || action.kind === 'buy_shop_item' ? (
-                                <Text key={index} style={[styles.feedbackLine, { color: colors.textMuted }]}>Gara có trên Engorace web.</Text>
                               ) : null;
                             })}
                           </View>

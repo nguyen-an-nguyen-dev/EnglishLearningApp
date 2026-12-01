@@ -18,6 +18,7 @@ import Colors from '@/constants/Colors';
 import { useAuth } from '@/contexts/auth-context';
 import { useAppTheme, type AppTheme } from '@/contexts/theme-context';
 import { EarnedBadge, fetchMyBadges, fetchRanking, RankingData } from '@/services/ranking';
+import LearningWebScreen from '@/components/LearningWebScreen';
 
 type BadgeIcon = ComponentProps<typeof MaterialCommunityIcons>['name'];
 type AccentKey = keyof typeof PALETTE;
@@ -377,6 +378,10 @@ function rowShadow(theme: AppTheme, look: RowLook, isSelf: boolean) {
 }
 
 export default function RankingScreen() {
+  return <LearningWebScreen mode="ranking" fallback={<NativeRankingScreen />} />;
+}
+
+function NativeRankingScreen() {
   const router = useRouter();
   const { theme } = useAppTheme();
   const colors = Colors[theme];

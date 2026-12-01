@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -11,8 +11,12 @@ import {
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import Colors from '@/constants/Colors';
+import LearningWebScreen from '@/components/LearningWebScreen';
+import { useAppDialog } from '@/contexts/app-dialog-context';
 import { useAppTheme } from '@/contexts/theme-context';
 import {
+  clearTranslationHistory,
+  listTranslationHistory,
   translateText,
   translateTxtFile,
   type LanguageCode,
@@ -22,6 +26,23 @@ import {
 type TranslateTab = 'text' | 'file';
 
 const MAX_FILE_BYTES = 20 * 1024;
+const MAX_CHARACTERS = 10_000;
+const HISTORY_LIMIT = 10;
+const HISTORY_PAGE_SIZE = 4;
+
+function historyKey(entry: Translation): string {
+  return JSON.stringify([entry.fileName, entry.sourceLanguage, entry.targetLanguage, entry.originalText]);
+}
+
+function mergeHistory(entries: Translation[]): Translation[] {
+  const recent = new Map<string, Translation>();
+  for (const entry of entries) {
+    const key = historyKey(entry);
+    if (!recent.has(key)) recent.set(key, entry);
+    if (recent.size === HISTORY_LIMIT) break;
+  }
+  return [...recent.values()];
+}
 
 function languageName(language: LanguageCode): string {
   return language === 'en' ? 'English' : 'Tiếng Việt';
@@ -43,7 +64,12 @@ function partOfSpeechName(part: string): string {
 }
 
 export default function TranslateScreen() {
+  return <LearningWebScreen mode="translate" fallback={<NativeTranslateScreen />} />;
+}
+
+function NativeTranslateScreen() {
   const { theme } = useAppTheme();
+  const { showAppDialog } = useAppDialog();
   const colors = Colors[theme];
   const dark = theme === 'dark';
   const [tab, setTab] = useState<TranslateTab>('text');
@@ -53,9 +79,82 @@ export default function TranslateScreen() {
   const [result, setResult] = useState<Translation | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [history, setHistory] = useState<Translation[]>([]);
+  const [historyPage, setHistoryPage] = useState(0);
+  const [loadingHistory, setLoadingHistory] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [clearing, setClearing] = useState(false);
 
   const targetLanguage: LanguageCode = sourceLanguage === 'en' ? 'vi' : 'en';
   const cardStyle = { backgroundColor: colors.cardBackground, borderColor: colors.border };
+  const busy = loading || clearing;
+  const canTranslate = Boolean(input.trim()) && input.length <= MAX_CHARACTERS && !busy;
+  const pageCount = Math.ceil(history.length / HISTORY_PAGE_SIZE);
+  const page = Math.min(historyPage, Math.max(0, pageCount - 1));
+  const visibleHistory = history.slice(page * HISTORY_PAGE_SIZE, (page + 1) * HISTORY_PAGE_SIZE);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void listTranslationHistory(controller.signal)
+      .then((entries) => {
+        if (!controller.signal.aborted) setHistory((recent) => mergeHistory([...recent, ...entries]));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHistoryError('Không tải được lịch sử dịch.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingHistory(false);
+      });
+    return () => controller.abort();
+  }, []);
+
+  function remember(entry: Translation) {
+    setResult(entry);
+    setHistory((recent) => mergeHistory([entry, ...recent]));
+    setHistoryPage(0);
+  }
+
+  function restoreHistory(entry: Translation) {
+    const sameDirection = entry.sourceLanguage === sourceLanguage;
+    const originalText = sameDirection ? entry.originalText : entry.translatedText;
+    setTab('text');
+    setSelectedFile(null);
+    setInput(originalText);
+    setResult({
+      ...entry,
+      originalText,
+      translatedText: sameDirection ? entry.translatedText : entry.originalText,
+      sourceLanguage,
+      targetLanguage,
+      wordDetails: sameDirection ? entry.wordDetails : null,
+    });
+    setError(null);
+  }
+
+  async function clearHistory() {
+    setClearing(true);
+    setHistoryError(null);
+    try {
+      await clearTranslationHistory();
+      setHistory([]);
+      setHistoryPage(0);
+    } catch {
+      setHistoryError('Không xóa được lịch sử dịch. Hãy thử lại.');
+    } finally {
+      setClearing(false);
+    }
+  }
+
+  function confirmClearHistory() {
+    showAppDialog({
+      title: 'Xóa lịch sử dịch?',
+      message: 'Tất cả bản dịch đã lưu trong lịch sử sẽ bị xóa.',
+      buttons: [
+        { text: 'Hủy', style: 'cancel' },
+        { text: 'Xóa lịch sử', style: 'destructive', onPress: () => void clearHistory() },
+      ],
+    });
+  }
 
   function switchTab(nextTab: TranslateTab) {
     setTab(nextTab);
@@ -69,12 +168,12 @@ export default function TranslateScreen() {
   }
 
   async function submitText() {
-    if (!input.trim() || loading) return;
+    if (!canTranslate) return;
     Keyboard.dismiss();
     try {
       setLoading(true);
       setError(null);
-      setResult(await translateText(input, sourceLanguage, targetLanguage));
+      remember(await translateText(input, sourceLanguage, targetLanguage));
     } catch (translateError) {
       setError(translateError instanceof Error ? translateError.message : 'Đã xảy ra lỗi khi dịch.');
     } finally {
@@ -106,11 +205,11 @@ export default function TranslateScreen() {
   }
 
   async function submitFile() {
-    if (!selectedFile || loading) return;
+    if (!selectedFile || busy) return;
     try {
       setLoading(true);
       setError(null);
-      setResult(await translateTxtFile(selectedFile, sourceLanguage, targetLanguage));
+      remember(await translateTxtFile(selectedFile, sourceLanguage, targetLanguage));
     } catch (translateError) {
       setError(translateError instanceof Error ? translateError.message : 'Không thể dịch tệp.');
     } finally {
@@ -134,6 +233,7 @@ export default function TranslateScreen() {
             key={id}
             accessibilityRole="tab"
             accessibilityState={{ selected: tab === id }}
+            disabled={busy}
             onPress={() => switchTab(id)}
             style={[styles.tab, tab === id && { borderBottomColor: colors.tint }]}
           >
@@ -152,6 +252,7 @@ export default function TranslateScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Đổi chiều dịch"
+            disabled={busy}
             onPress={toggleDirection}
             style={[styles.swapButton, { backgroundColor: dark ? '#18333C' : '#E6F9FF' }]}
           >
@@ -164,6 +265,8 @@ export default function TranslateScreen() {
           <>
             <TextInput
               accessibilityLabel="Văn bản cần dịch"
+              editable={!busy}
+              maxLength={MAX_CHARACTERS}
               multiline
               onChangeText={(text) => {
                 setInput(text);
@@ -175,12 +278,12 @@ export default function TranslateScreen() {
               textAlignVertical="top"
               value={input}
             />
-            <Text style={[styles.characterCount, { color: colors.textMuted }]}>{input.length.toLocaleString()} / 10.000</Text>
+            <Text style={[styles.characterCount, { color: colors.textMuted }]}>{input.length.toLocaleString('vi-VN')} / {MAX_CHARACTERS.toLocaleString('vi-VN')}</Text>
             <Pressable
               accessibilityRole="button"
-              disabled={!input.trim() || loading}
+              disabled={!canTranslate}
               onPress={() => void submitText()}
-              style={[styles.primaryButton, { backgroundColor: colors.tint, opacity: !input.trim() || loading ? 0.55 : 1 }]}
+              style={[styles.primaryButton, { backgroundColor: colors.tint, opacity: canTranslate ? 1 : 0.55 }]}
             >
               {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Dịch văn bản</Text>}
             </Pressable>
@@ -189,6 +292,7 @@ export default function TranslateScreen() {
           <>
             <Pressable
               accessibilityRole="button"
+              disabled={busy}
               onPress={() => void chooseFile()}
               style={[styles.filePicker, cardStyle]}
             >
@@ -200,9 +304,9 @@ export default function TranslateScreen() {
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              disabled={!selectedFile || loading}
+              disabled={!selectedFile || busy}
               onPress={() => void submitFile()}
-              style={[styles.primaryButton, { backgroundColor: colors.tint, opacity: !selectedFile || loading ? 0.55 : 1 }]}
+              style={[styles.primaryButton, { backgroundColor: colors.tint, opacity: !selectedFile || busy ? 0.55 : 1 }]}
             >
               {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Tải lên và dịch</Text>}
             </Pressable>
@@ -219,6 +323,44 @@ export default function TranslateScreen() {
         ) : null}
 
         {result ? <TranslationResultView result={result} dark={dark} colors={colors} /> : null}
+
+        <View style={styles.history}>
+          <View style={[styles.historyRow, styles.historyHeading]}>
+            <Text accessibilityRole="header" style={[styles.historyTitle, { color: colors.text }]}>Lịch sử dịch</Text>
+            {history.length > 0 && (
+              <Pressable accessibilityRole="button" disabled={busy || loadingHistory} onPress={confirmClearHistory}
+                style={[styles.historyAction, (busy || loadingHistory) && styles.disabledAction]}>
+                <Text style={{ color: colors.text }}>{clearing ? 'Đang xóa…' : 'Xóa lịch sử'}</Text>
+              </Pressable>
+            )}
+          </View>
+          {historyError && <Text accessibilityRole="alert" style={{ color: colors.text }}>{historyError}</Text>}
+          {loadingHistory ? <ActivityIndicator accessibilityLabel="Đang tải lịch sử dịch" color={colors.tint} />
+            : history.length === 0 && !historyError && <Text style={{ color: colors.textMuted }}>Chưa có bản dịch.</Text>}
+          {visibleHistory.map((entry) => (
+            <Pressable accessibilityRole="button" key={entry.id ?? historyKey(entry)} disabled={busy}
+              accessibilityState={{ selected: result != null && (result.id != null ? result.id === entry.id : historyKey(result) === historyKey(entry)) }}
+              onPress={() => restoreHistory(entry)} style={[styles.historyEntry, { borderColor: colors.border }]}>
+              <Text numberOfLines={2} style={{ color: colors.text }}>{entry.fileName ?? entry.originalText}</Text>
+              {entry.createdAt && (
+                <Text style={{ color: colors.textMuted }}>{new Date(entry.createdAt).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}</Text>
+              )}
+            </Pressable>
+          ))}
+          {pageCount > 1 && (
+            <View style={styles.historyRow}>
+              <Pressable accessibilityRole="button" disabled={page === 0} onPress={() => setHistoryPage(page - 1)}
+                style={[styles.historyAction, page === 0 && styles.disabledAction]}>
+                <Text style={{ color: colors.text }}>Trang trước</Text>
+              </Pressable>
+              <Text accessibilityLiveRegion="polite" style={{ color: colors.textMuted }}>{page + 1}/{pageCount}</Text>
+              <Pressable accessibilityRole="button" disabled={page + 1 >= pageCount} onPress={() => setHistoryPage(page + 1)}
+                style={[styles.historyAction, page + 1 >= pageCount && styles.disabledAction]}>
+                <Text style={{ color: colors.text }}>Trang sau</Text>
+              </Pressable>
+            </View>
+          )}
+        </View>
       </ScrollView>
     </View>
   );
@@ -269,7 +411,7 @@ const styles = StyleSheet.create({
   tabs: { flexDirection: 'row', paddingHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#30363D' },
   tab: { flex: 1, alignItems: 'center', paddingVertical: 13, borderBottomWidth: 2, borderBottomColor: 'transparent' },
   tabText: { fontSize: 12, fontWeight: '800' },
-  formContent: { padding: 18, paddingBottom: 36 },
+  formContent: { padding: 18, paddingBottom: 88 },
   languageBar: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, borderWidth: 1, borderRadius: 14, marginBottom: 16 },
   language: { fontSize: 14, fontWeight: '800' },
   swapButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19 },
@@ -285,6 +427,13 @@ const styles = StyleSheet.create({
   errorCard: { padding: 12, borderRadius: 10, marginTop: 14 },
   errorText: { fontSize: 13, lineHeight: 19 },
   resultContainer: { gap: 12, marginTop: 20 },
+  history: { gap: 6, marginTop: 20 },
+  historyRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, minHeight: 44 },
+  historyHeading: { justifyContent: 'space-between' },
+  historyTitle: { fontSize: 16, fontWeight: '800' },
+  historyAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
+  disabledAction: { opacity: 0.55 },
+  historyEntry: { minHeight: 48, justifyContent: 'center', gap: 4, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 8 },
   resultCard: { padding: 15, borderWidth: 1, borderRadius: 14 },
   translatedCard: { borderWidth: 1 },
   resultLabel: { fontSize: 10, fontWeight: '900', letterSpacing: 0.8, marginBottom: 7 },

@@ -71,6 +71,7 @@ export interface CompleteVideoResult {
   completed: boolean;
   already_completed: boolean;
   xp_earned: number;
+  rc_earned: number;
   badges_awarded: Array<{ code: string; name: string; description: string; icon: string | null }>;
 }
 
@@ -137,6 +138,13 @@ export async function deleteVideo(videoId: number): Promise<void> {
 
 export async function saveVideoProgress(videoId: number, watchedSeconds: number): Promise<CompleteVideoResult> {
   return request<CompleteVideoResult>(`/videos/${videoId}/progress`, {
+    method: 'POST',
+    body: JSON.stringify({ watchedSeconds }),
+  });
+}
+
+export function completeVideo(videoId: number, watchedSeconds: number): Promise<CompleteVideoResult> {
+  return request<CompleteVideoResult>(`/videos/${videoId}/complete`, {
     method: 'POST',
     body: JSON.stringify({ watchedSeconds }),
   });

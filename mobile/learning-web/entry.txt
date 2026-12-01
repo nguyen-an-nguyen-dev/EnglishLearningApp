@@ -1,0 +1,117 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { createRoot } from 'react-dom/client'
+import { ArrowRight, BookOpenText, Gear } from '@phosphor-icons/react'
+import '@fontsource/be-vietnam-pro/400.css'
+import '@fontsource/be-vietnam-pro/500.css'
+import '@fontsource/be-vietnam-pro/600.css'
+import '@fontsource/be-vietnam-pro/700.css'
+import '@fontsource/be-vietnam-pro/800.css'
+import '@fontsource-variable/fraunces'
+import '@fontsource-variable/fraunces/wght-italic.css'
+import './index.css'
+import './lesson.css'
+import './dashboard.css'
+import './shop.css'
+import './gara.css'
+import './motion.css'
+import './review.css'
+import { LoadingDots } from './components/LoadingDots'
+import { RouteMapCard } from './components/roadmap/RouteMapCard'
+import { ArenaView } from './components/arena/ArenaView'
+import { LessonPlayer } from './components/lesson/LessonPlayer'
+import { ReviewLauncher } from './components/review/ReviewLauncher'
+import { StreakSummary } from './components/profile/StreakSummary'
+import { LanguageProvider } from './context/LanguageContext'
+import { LearningProvider, useLearning } from './context/LearningContext'
+import { WalletProvider, useWallet } from './context/WalletContext'
+import { useI18n } from './i18n'
+import { requestApi, SESSION_EXPIRED_EVENT } from './services/apiClient'
+import {
+  STAGE_VISUALS, buildRoadmapGeometry, findCurrentLesson, findCurrentStageIndex,
+  flattenLessons, lessonY, roadmapYAfterUpdate, stageBand,
+} from './roadmap'
+import type { RoadmapLesson } from './roadmap'
+import type { AuthUser } from './types/auth'
+import { emit, prepareDocument, runtime } from 'mobile-study-runtime'
+
+/* WEB_STUDY_VIEW */
+
+function LearningRoadmap() {
+  const { t, lang } = useI18n()
+  const { wallet } = useWallet()
+  return (
+    <div className="app-shell embedded-learning">
+      <div className="app-main">
+        <main className="learning-page learning-page-map">
+          <div className="mobile-brand-row">
+            <div className="brand-block">
+              <img src="data:image/png;base64,/* WEB_LOGO */" alt="" className="brand-logo-img" />
+              <span className="brand-name"><span className="brand-eng">Eng</span><span className="brand-o">o</span><span className="brand-race">race</span></span>
+            </div>
+            <span className="mobile-brand-actions">
+              <StreakSummary compact />
+              <span className="mobile-level-chip">{t.walletLevel} {wallet?.level ?? 1}</span>
+              <button type="button" className="mobile-settings-btn" onClick={() => emit({ type: 'review' })}
+                aria-label={lang === 'en' ? 'Review' : 'Ôn tập'}>
+                <BookOpenText size={20} />
+              </button>
+              <button type="button" className="mobile-settings-btn" onClick={() => emit({ type: 'settings' })} aria-label={t.settings}>
+                <Gear size={20} />
+              </button>
+            </span>
+          </div>
+          <button type="button" className="mobile-settings-btn embedded-desktop-review"
+            onClick={() => emit({ type: 'review' })} aria-label={lang === 'en' ? 'Review' : 'Ôn tập'}>
+            <BookOpenText size={20} />
+          </button>
+          <StudyView user={runtime.user} onOpenLesson={(id, title) => emit({ type: 'lesson', id, title })} />
+        </main>
+      </div>
+    </div>
+  )
+}
+
+function OpenLesson() {
+  const [title, setTitle] = useState(runtime.lessonTitle ?? '')
+  useEffect(() => {
+    if (runtime.lessonTitle || !runtime.lessonId) return
+    const controller = new AbortController()
+    void requestApi(`/api/lessons/${runtime.lessonId}`, { signal: controller.signal })
+      .then(({ lesson }) => setTitle(lesson.title))
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
+  return <LessonPlayer lessonId={runtime.lessonId} lessonTitle={title} onClose={close}
+    onCompleted={() => emit({ type: 'completed' })} />
+}
+
+prepareDocument(SESSION_EXPIRED_EVENT)
+const close = () => emit({ type: 'close' })
+
+function mount() {
+  createRoot(document.getElementById('root')).render(
+    <LanguageProvider>
+      {runtime.mode === 'roadmap' ? (
+        <LearningProvider><WalletProvider><LearningRoadmap /></WalletProvider></LearningProvider>
+      ) : runtime.mode === 'lesson' && runtime.lessonId ? (
+        <OpenLesson />
+      ) : runtime.mode === 'arena' ? (
+        <WalletProvider>
+          <div className="app-shell embedded-learning">
+            <div className="app-main">
+              <main className="learning-page"><ArenaView /></main>
+            </div>
+          </div>
+        </WalletProvider>
+      ) : (
+        <ReviewLauncher onClose={close} />
+      )}
+    </LanguageProvider>,
+  )
+  emit({ type: 'ready' })
+}
+
+if ((runtime.mode === 'roadmap' || runtime.mode === 'arena') && !window.studyScenery) {
+  window.addEventListener('study-scenery-ready', mount, { once: true })
+} else mount()

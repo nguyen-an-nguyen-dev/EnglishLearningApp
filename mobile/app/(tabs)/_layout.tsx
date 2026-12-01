@@ -2,13 +2,16 @@ import { SymbolView } from 'expo-symbols';
 import { Tabs } from 'expo-router';
 import Colors from '@/constants/Colors';
 import { useAppTheme } from '@/contexts/theme-context';
+import { interceptArenaNavigation } from '@/services/arena-navigation';
 
 const tabSymbols = {
   learning: { ios: 'map.fill', android: 'map', web: 'map' },
   ranking: { ios: 'trophy.fill', android: 'emoji_events', web: 'emoji_events' },
   video: { ios: 'play.rectangle.fill', android: 'video_library', web: 'video_library' },
   translate: { ios: 'character.bubble.fill', android: 'translate', web: 'translate' },
-  settings: { ios: 'gearshape.fill', android: 'settings', web: 'settings' },
+  arena: { ios: 'bolt.fill', android: 'bolt', web: 'bolt' },
+  gara: { ios: 'storefront.fill', android: 'storefront', web: 'storefront' },
+  settings: { ios: 'person.crop.circle.fill', android: 'account_circle', web: 'account_circle' },
 } as const;
 
 export default function TabLayout() {
@@ -17,6 +20,13 @@ export default function TabLayout() {
 
   return (
     <Tabs
+      screenListeners={({ navigation, route }) => ({
+        tabPress: (event) => {
+          if (route.name !== 'arena' && interceptArenaNavigation(() => navigation.navigate(route.name))) {
+            event.preventDefault();
+          }
+        },
+      })}
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: colors.tabIconSelected,
@@ -37,16 +47,25 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Lộ trình',
+          title: 'Học tập',
           tabBarIcon: ({ color }) => (
             <SymbolView name={tabSymbols.learning} tintColor={color} size={22} />
           ),
         }}
       />
       <Tabs.Screen
+        name="arena"
+        options={{
+          title: 'Thi đua',
+          tabBarIcon: ({ color }) => (
+            <SymbolView name={tabSymbols.arena} tintColor={color} size={22} />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="ranking"
         options={{
-          title: 'Ranking',
+          title: 'Xếp hạng',
           tabBarIcon: ({ color }) => (
             <SymbolView name={tabSymbols.ranking} tintColor={color} size={22} />
           ),
@@ -71,9 +90,18 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
+        name="gara"
+        options={{
+          title: 'Gara',
+          tabBarIcon: ({ color }) => (
+            <SymbolView name={tabSymbols.gara} tintColor={color} size={22} />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="settings"
         options={{
-          title: 'Cài đặt',
+          title: 'Hồ sơ',
           tabBarIcon: ({ color }) => (
             <SymbolView name={tabSymbols.settings} tintColor={color} size={22} />
           ),

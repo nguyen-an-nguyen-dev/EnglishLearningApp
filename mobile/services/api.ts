@@ -4,7 +4,58 @@ import Constants from 'expo-constants';
 import { fetch as fetchStream } from 'expo/fetch';
 
 const TOKEN_KEY = 'english-learning.auth-token';
+const WEB_TOKEN_KEY = 'englearn_token';
 let inMemoryWebToken: string | null = null;
+
+export const SESSION_EXPIRED_EVENT = 'englearn:session-expired';
+
+type SessionExpiredListener = () => void;
+const sessionExpiredListeners = new Set<SessionExpiredListener>();
+
+export function subscribeSessionExpired(listener: SessionExpiredListener): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => { sessionExpiredListeners.delete(listener); };
+}
+
+function notifySessionExpired(): void {
+  sessionExpiredListeners.forEach((listener) => listener());
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  }
+}
+
+function readWebToken(): string | null {
+  try {
+    return globalThis.localStorage?.getItem(WEB_TOKEN_KEY) ?? inMemoryWebToken;
+  } catch {
+    return inMemoryWebToken;
+  }
+}
+
+function writeWebToken(token: string | null): void {
+  inMemoryWebToken = token;
+  try {
+    if (token) globalThis.localStorage?.setItem(WEB_TOKEN_KEY, token);
+    else globalThis.localStorage?.removeItem(WEB_TOKEN_KEY);
+  } catch {
+    // localStorage may be unavailable (SSR/private mode); the in-memory token still works.
+  }
+}
+
+const PUBLIC_PATHS = [
+  /^\/auth\/login(?:\?|$)/,
+  /^\/auth\/register(?:\/|\?|$)/,
+  /^\/auth\/google(?:\?|$)/,
+  /^\/auth\/facebook(?:\?|$)/,
+  /^\/auth\/providers(?:\?|$)/,
+  /^\/demo\/video(?:\?|$)/,
+  /^\/speech\/(?:status|models)(?:\?|$)/,
+];
+
+function isPublicPath(path: string): boolean {
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  return PUBLIC_PATHS.some((pattern) => pattern.test(normalized));
+}
 
 export function getApiBaseUrl(): string {
   if (process.env.EXPO_PUBLIC_API_URL) {
@@ -28,7 +79,7 @@ export function getSocketBaseUrl(): string {
 }
 
 export async function readToken(): Promise<string | null> {
-  if (Platform.OS === 'web') return inMemoryWebToken;
+  if (Platform.OS === 'web') return readWebToken();
   try {
     return await SecureStore.getItemAsync(TOKEN_KEY);
   } catch {
@@ -38,20 +89,26 @@ export async function readToken(): Promise<string | null> {
 
 export async function writeToken(token: string): Promise<void> {
   if (Platform.OS === 'web') {
-    inMemoryWebToken = token;
-  } else {
-    await SecureStore.setItemAsync(TOKEN_KEY, token, {
-      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-    });
+    writeWebToken(token);
+    return;
   }
+  await SecureStore.setItemAsync(TOKEN_KEY, token, {
+    keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  });
 }
 
 export async function removeToken(): Promise<void> {
   if (Platform.OS === 'web') {
-    inMemoryWebToken = null;
-  } else {
-    await SecureStore.deleteItemAsync(TOKEN_KEY);
+    writeWebToken(null);
+    return;
   }
+  await SecureStore.deleteItemAsync(TOKEN_KEY);
+}
+
+export async function expireSession(token: string | null): Promise<void> {
+  if (!token || await readToken() !== token) return;
+  await removeToken();
+  notifySessionExpired();
 }
 
 export interface ApiEnvelope<T> {
@@ -96,11 +153,16 @@ export async function request<T>(
   try {
     body = (await response.json()) as ApiEnvelope<T> | ApiError;
   } catch {
+    if (response.status === 401 && !isPublicPath(path)) await expireSession(token);
     throw new Error(`Invalid server response (${response.status})`);
   }
 
   if (!response.ok || !('success' in body)) {
     const apiError = body as ApiError;
+    if (response.status === 401 && !isPublicPath(path)
+      && apiError.message !== 'Your current password is incorrect.') {
+      await expireSession(token);
+    }
     const detail = apiError.errors?.length ? ` ${apiError.errors.join(' ')}` : '';
     throw new Error(`${apiError.message || 'Request failed.'}${detail}`);
   }

@@ -103,10 +103,11 @@ export async function fetchUserProgress(): Promise<UserProgress> {
 export async function submitLessonCompletion(
   lessonId: number,
   answers: SubmittedAnswer[],
+  practiceSeconds?: number,
 ): Promise<CompleteLessonResult> {
   const data = await request<CompleteLessonResult>(`/lessons/${lessonId}/complete`, {
     method: 'POST',
-    body: JSON.stringify({ answers }),
+    body: JSON.stringify({ answers, practiceSeconds }),
   });
   return data;
 }

@@ -1,5 +1,5 @@
 import { File as ExpoFile } from 'expo-file-system';
-import { API_BASE_URL, readToken } from './api';
+import { API_BASE_URL, expireSession, readToken, request } from './api';
 
 export type LanguageCode = 'en' | 'vi';
 export type PartOfSpeech = 'noun' | 'verb' | 'adjective' | 'adverb' | 'pronoun' | 'preposition' | 'conjunction' | 'interjection' | 'other';
@@ -58,8 +58,9 @@ async function authenticatedFetch(path: string, init: RequestInit, timeoutMs = D
   const token = await readToken();
   const url = `${API_BASE_URL}${path}`;
   const attempt = withTimeout(timeoutMs);
+  let response: Response;
   try {
-    return await fetch(url, {
+    response = await fetch(url, {
       ...init,
       signal: attempt.signal,
       headers: {
@@ -76,6 +77,17 @@ async function authenticatedFetch(path: string, init: RequestInit, timeoutMs = D
   } finally {
     attempt.done();
   }
+  if (response.status === 401) await expireSession(token);
+  return response;
+}
+
+export async function listTranslationHistory(signal?: AbortSignal): Promise<Translation[]> {
+  const { translations } = await request<{ translations: Translation[] }>('/translations', { signal });
+  return translations;
+}
+
+export async function clearTranslationHistory(): Promise<void> {
+  await request('/translations', { method: 'DELETE' });
 }
 
 async function parseResponse(response: Response): Promise<unknown> {

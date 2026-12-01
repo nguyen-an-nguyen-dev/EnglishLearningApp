@@ -25,6 +25,7 @@ import { getStageWorldTheme, mixHex, TRACK_CURB_COOL, TRACK_CURB_HOT, TRACK_LINE
 import { useAppDialog } from '@/contexts/app-dialog-context';
 import { useAuth } from '@/contexts/auth-context';
 import { useAppTheme } from '@/contexts/theme-context';
+import LearningWebScreen from '@/components/LearningWebScreen';
 import { fetchUserProgress, type Lesson, type UserProgress } from '@/services/learning';
 import { routeId } from '@/services/aiDestinations';
 
@@ -88,6 +89,18 @@ interface LessonNode {
 }
 
 export default function LearningPathScreen() {
+  const { buddyLessonId, buddyRequest } = useLocalSearchParams<{ buddyLessonId?: string; buddyRequest?: string }>();
+  return (
+    <LearningWebScreen
+      key={buddyRequest}
+      mode="roadmap"
+      revealLessonId={routeId(buddyLessonId) ?? undefined}
+      fallback={<NativeLearningPathScreen />}
+    />
+  );
+}
+
+function NativeLearningPathScreen() {
   const { user, getCurrentUser } = useAuth();
   const { showAppDialog } = useAppDialog();
   const { theme } = useAppTheme();

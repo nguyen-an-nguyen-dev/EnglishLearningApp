@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import Colors from '@/constants/Colors';
+import LearningWebScreen from '@/components/LearningWebScreen';
 import { useAppDialog } from '@/contexts/app-dialog-context';
 import { findDropTarget, reorderWordIds, TileLayout } from '@/utils/wordOrder';
 import { useAuth } from '@/contexts/auth-context';
@@ -33,6 +34,9 @@ import {
   SubmittedAnswer,
   submitLessonCompletion,
 } from '@/services/learning';
+
+const MAX_HEARTS = 3;
+const REQUEUE_GAP = 3;
 
 const BADGE_ICONS: Record<string, string> = {
   first_lesson: '🎓',
@@ -107,6 +111,13 @@ function DraggableWordTile({
 }
 
 export default function LessonScreen() {
+  const { id, title } = useLocalSearchParams<{ id?: string; title?: string }>();
+  const lessonId = Number(id);
+  if (!Number.isSafeInteger(lessonId) || lessonId < 1) return <NativeLessonScreen />;
+  return <LearningWebScreen mode="lesson" lessonId={lessonId} lessonTitle={title} fallback={<NativeLessonScreen />} />;
+}
+
+function NativeLessonScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const lessonId = Number(id);
   const router = useRouter();
@@ -121,7 +132,14 @@ export default function LessonScreen() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Quiz state
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [queue, setQueue] = useState<Question[]>([]);
+  const [questionStep, setQuestionStep] = useState(0);
+  const [hearts, setHearts] = useState(MAX_HEARTS);
+  const [missed, setMissed] = useState<Question[]>([]);
+  const [reviewing, setReviewing] = useState(false);
+  const [runEnd, setRunEnd] = useState<'out-of-hearts' | 'review-cleared' | null>(null);
+  const [totalQuestions, setTotalQuestions] = useState(0);
+  const startedAt = useRef(0);
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
   const [selectedWordIds, setSelectedWordIds] = useState<number[]>([]);
   const [wordTileOrder, setWordTileOrder] = useState<number[]>([]);
@@ -161,6 +179,8 @@ export default function LessonScreen() {
         if (mounted) {
           setLesson(lData);
           setQuestions(qData);
+          resetRun(qData, false);
+          startedAt.current = Date.now();
         }
       } catch (err: unknown) {
         if (mounted) {
@@ -183,7 +203,7 @@ export default function LessonScreen() {
     return () => clearTimeout(timeout);
   }, [result?.stage_completed, router]);
 
-  const currentQuestion = questions[currentIndex];
+  const currentQuestion = queue[0];
   const isSpeakingQuestion = currentQuestion?.question_type === 'speaking';
   const isListeningQuestion = currentQuestion?.question_type === 'listening';
   const isListenChoiceQuestion = currentQuestion?.question_type === 'listen_choice';
@@ -191,8 +211,8 @@ export default function LessonScreen() {
   const selectedOptionText = currentQuestion?.answers.find(
     (opt) => String(opt.id) === selectedAnswer,
   )?.answer_text ?? null;
-  const totalQuestions = questions.length;
-  const progressRatio = totalQuestions > 0 ? (currentIndex + 1) / totalQuestions : 0;
+  const clearedCount = totalQuestions - queue.length;
+  const progressRatio = totalQuestions > 0 ? clearedCount / totalQuestions : 0;
   // `downloadFirst` would keep one player alive across questions and swap its source asynchronously,
   // so a freshly opened question could still play the previous clip. Resolving eagerly recreates the
   // player per question, which keeps `isLoaded` and auto-play honest.
@@ -221,7 +241,7 @@ export default function LessonScreen() {
       [shuffledIds[index], shuffledIds[swapIndex]] = [shuffledIds[swapIndex], shuffledIds[index]];
     }
     setWordTileOrder(shuffledIds);
-  }, [currentQuestion?.id]);
+  }, [currentQuestion?.id, questionStep]);
 
   function handleSelectOption(answerId: number) {
     if (isAnswerChecked) return;
@@ -274,6 +294,8 @@ export default function LessonScreen() {
               key={opt.id}
               onPress={() => handleSelectOption(opt.id)}
               disabled={isAnswerChecked || checking}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isSelected }}
               style={[
                 styles.optionItem,
                 { backgroundColor: colors.cardBackground, borderColor: colors.border },
@@ -315,6 +337,24 @@ export default function LessonScreen() {
           );
         })}
       </View>
+    );
+  }
+
+  function renderAnswerInput(label: string, placeholder: string, maxLength?: number) {
+    return (
+      <TextInput
+        accessibilityLabel={label}
+        placeholder={placeholder}
+        placeholderTextColor={colors.textMuted}
+        style={[styles.answerInput, { color: colors.text, backgroundColor: colors.cardBackground, borderColor: colors.border }]}
+        value={selectedAnswer ?? ''}
+        onChangeText={setSelectedAnswer}
+        onSubmitEditing={() => void handleCheckAnswer()}
+        editable={!isAnswerChecked && !checking}
+        maxLength={maxLength}
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
     );
   }
 
@@ -426,7 +466,8 @@ export default function LessonScreen() {
   }
 
   async function handleCheckAnswer() {
-    if (!selectedAnswer?.trim() || !currentQuestion) return;
+    if (checking || isAnswerChecked || !selectedAnswer?.trim() || !currentQuestion) return;
+    if (isListeningQuestion && !currentQuestion.audio_url) return;
     try {
       setChecking(true);
       if (audioStatus.playing) {
@@ -436,6 +477,10 @@ export default function LessonScreen() {
       const feedback = await checkLessonAnswer(lessonId, currentQuestion.id, selectedAnswer);
       setAnswerFeedback(feedback);
       setIsAnswerChecked(true);
+      if (!feedback.is_correct) {
+        setHearts((remaining) => Math.max(0, remaining - 1));
+        setMissed((items) => items.some((item) => item.id === currentQuestion.id) ? items : [...items, currentQuestion]);
+      }
       const chime = feedback.is_correct ? correctAnswerPlayer : incorrectAnswerPlayer;
       const otherChime = feedback.is_correct ? incorrectAnswerPlayer : correctAnswerPlayer;
       if (otherChime.playing) otherChime.pause();
@@ -449,24 +494,31 @@ export default function LessonScreen() {
   }
 
   async function handleNextQuestion() {
-    if (!currentQuestion || !selectedAnswer) return;
+    if (submitting || !currentQuestion || !selectedAnswer || !answerFeedback) return;
+    if (!answerFeedback.is_correct && hearts === 0) {
+      setRunEnd('out-of-hearts');
+      return;
+    }
 
+    const [, ...remaining] = queue;
+    if (!answerFeedback.is_correct) remaining.splice(REQUEUE_GAP, 0, currentQuestion);
     const newLog = [
       ...answersLog.filter((a) => a.questionId !== currentQuestion.id),
       { questionId: currentQuestion.id, answer: selectedAnswer },
     ];
     setAnswersLog(newLog);
 
-    if (currentIndex + 1 < totalQuestions) {
-      setCurrentIndex((prev) => prev + 1);
-      setSelectedAnswer(null);
-      setIsAnswerChecked(false);
-      setAnswerFeedback(null);
+    if (remaining.length > 0) {
+      setQueue(remaining);
+      setQuestionStep((step) => step + 1);
+      resetAnswer();
+    } else if (reviewing) {
+      setRunEnd('review-cleared');
     } else {
-      // Finished all questions, submit
       try {
         setSubmitting(true);
-        const res = await submitLessonCompletion(lessonId, newLog);
+        const practiceSeconds = Math.max(0, Math.round((Date.now() - startedAt.current) / 1000));
+        const res = await submitLessonCompletion(lessonId, newLog, practiceSeconds);
         setResult(res);
         if (res.lesson_status === 'completed') {
           void getCurrentUser();
@@ -481,8 +533,8 @@ export default function LessonScreen() {
   }
 
   function handleExit() {
-    if (result) {
-      router.back();
+    if (result || runEnd) {
+      returnToLearningPath();
       return;
     }
     showAppDialog({
@@ -495,19 +547,31 @@ export default function LessonScreen() {
     });
   }
 
-  // Restarting replays the exact first-entry flow: fresh questions, fresh shuffle, no leftovers.
-  function handleRestart() {
-    autoPlayedQuestionIds.current.clear();
-    setResult(null);
-    setCurrentIndex(0);
+  function resetAnswer() {
     setSelectedAnswer(null);
     setSelectedWordIds([]);
-    setWordTileOrder([]);
     setIsAnswerChecked(false);
     setAnswerFeedback(null);
+  }
+
+  function resetRun(entries: Question[], isReview: boolean) {
+    autoPlayedQuestionIds.current.clear();
+    setResult(null);
+    setQueue(entries);
+    setQuestionStep((step) => step + 1);
+    setTotalQuestions(entries.length);
+    setHearts(MAX_HEARTS);
+    setMissed([]);
+    setReviewing(isReview);
+    setRunEnd(null);
+    resetAnswer();
     setAnswersLog([]);
     setChecking(false);
     setSubmitting(false);
+  }
+
+  function handleRestart() {
+    setLoading(true);
     setReloadToken((token) => token + 1);
   }
 
@@ -542,6 +606,33 @@ export default function LessonScreen() {
         <Pressable style={styles.primaryBtn} onPress={() => router.back()}>
           <Text style={styles.primaryBtnText}>Quay lại lộ trình</Text>
         </Pressable>
+      </SafeAreaView>
+    );
+  }
+
+  if (runEnd) {
+    const failed = runEnd === 'out-of-hearts';
+    return (
+      <SafeAreaView style={[styles.resultScreen, { backgroundColor: colors.background }]}>
+        <View style={[styles.resultContent, { backgroundColor: colors.cardBackground }]}>
+          <Text accessibilityRole="header" style={[styles.modalTitle, { color: colors.text }]}>
+            {failed ? 'Bạn đã hết tim' : 'Đã ôn xong các câu sai'}
+          </Text>
+          <Text style={[styles.modalSubtitle, { color: colors.textMuted }]}>
+            {failed ? `Bạn đã hoàn thành ${clearedCount}/${totalQuestions} câu.` : 'Kết quả ôn tập không tính vào điểm bài học.'}
+          </Text>
+          {missed.length > 0 && (
+            <Pressable accessibilityRole="button" style={styles.modalPrimaryBtn} onPress={() => resetRun(missed, true)}>
+              <Text style={styles.modalPrimaryBtnText}>Ôn các câu sai</Text>
+            </Pressable>
+          )}
+          <Pressable accessibilityRole="button" onPress={handleRestart} style={missed.length ? styles.modalSecondaryBtn : styles.modalPrimaryBtn}>
+            <Text style={missed.length ? [styles.modalSecondaryBtnText, { color: colors.text }] : styles.modalPrimaryBtnText}>Làm lại bài học</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" onPress={returnToLearningPath} style={styles.modalSecondaryBtn}>
+            <Text style={[styles.modalSecondaryBtnText, { color: colors.textMuted }]}>Về lộ trình</Text>
+          </Pressable>
+        </View>
       </SafeAreaView>
     );
   }
@@ -605,9 +696,11 @@ export default function LessonScreen() {
           </Pressable>
           <Pressable
             style={styles.modalSecondaryBtn}
-            onPress={() => isCompleted ? handleRestart() : router.back()}
+            onPress={() => missed.length ? resetRun(missed, true) : isCompleted ? handleRestart() : returnToLearningPath()}
           >
-            <Text style={[styles.modalSecondaryBtnText, { color: colors.textMuted }]}>{isCompleted ? 'Ôn tập bài này' : 'Quay lại lộ trình'}</Text>
+            <Text style={[styles.modalSecondaryBtnText, { color: colors.textMuted }]}>
+              {missed.length ? 'Ôn các câu sai' : isCompleted ? 'Làm lại bài học' : 'Về lộ trình'}
+            </Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -626,9 +719,14 @@ export default function LessonScreen() {
         </View>
         <View style={styles.counterBadge}>
           <Text style={[styles.counterText, { color: colors.text }]}>
-            {currentIndex + 1}/{totalQuestions}
+            {clearedCount}/{totalQuestions}
           </Text>
         </View>
+        <Text
+          accessibilityLabel={`Còn ${hearts} trên ${MAX_HEARTS} tim`}
+          accessibilityLiveRegion="polite"
+          style={[styles.counterText, { color: colors.text }]}
+        >♥ {hearts}</Text>
       </View>
 
       {/* Lesson title hint */}
@@ -653,28 +751,18 @@ export default function LessonScreen() {
                 <Text style={styles.audioButtonIcon}>🔊</Text>
               </Pressable>
             </View>
-            <TextInput
-              accessibilityLabel="Nhập câu mẫu tiếng Anh"
-              placeholder="Nhập câu mẫu tiếng Anh…"
-              placeholderTextColor={colors.textMuted}
-              style={[styles.speakingInput, { color: colors.text, backgroundColor: colors.cardBackground, borderColor: colors.border }]}
-              value={selectedAnswer ?? ''}
-              onChangeText={setSelectedAnswer}
-              editable={!isAnswerChecked && !checking}
-              maxLength={500}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
+            {renderAnswerInput('Nhập câu mẫu tiếng Anh', 'Nhập câu mẫu tiếng Anh…', 500)}
           </View>
         ) : isListeningQuestion ? (
           <View style={styles.wordOrderQuestion}>
             <View style={styles.listeningHero}>
               {renderAudioButton()}
               <Text style={[styles.listeningHint, { color: colors.textMuted }]}>
-                Nhấn vào loa để nghe, sau đó chạm từng từ theo đúng thứ tự câu bạn nghe được.
+                {currentQuestion.word_bank.length ? 'Nghe câu, rồi xếp từ theo đúng thứ tự.' : 'Nghe và viết lại cả câu.'}
               </Text>
             </View>
-            {renderWordEditor()}
+            {currentQuestion.word_bank.length ? renderWordEditor()
+              : renderAnswerInput('Câu bạn nghe được', 'Viết câu bạn nghe được…')}
           </View>
         ) : isListenChoiceQuestion ? (
           <>
@@ -710,7 +798,8 @@ export default function LessonScreen() {
                 </Pressable>
               ) : null}
             </View>
-            {renderWordEditor()}
+            {currentQuestion.word_bank.length ? renderWordEditor()
+              : renderAnswerInput('Bản dịch tiếng Anh', 'Viết cả câu bằng tiếng Anh…')}
           </View>
         ) : (
         <>
@@ -728,7 +817,9 @@ export default function LessonScreen() {
         </View>
 
         {/* Options */}
-        {renderOptions()}
+        {currentQuestion.question_type === 'fill_blank' || currentQuestion.question_type === 'translate'
+          ? renderAnswerInput('Câu trả lời tiếng Anh', 'Nhập câu trả lời…')
+          : renderOptions()}
         </>
         )}
 
@@ -756,6 +847,7 @@ export default function LessonScreen() {
             </Text>
           )}
           <Pressable
+            accessibilityRole="button"
             disabled={submitting}
             onPress={handleNextQuestion}
             style={[styles.feedbackButton, answerFeedback.is_correct ? styles.feedbackButtonCorrect : styles.feedbackButtonIncorrect]}
@@ -764,7 +856,7 @@ export default function LessonScreen() {
               <ActivityIndicator color="#102c24" size="small" />
             ) : (
               <Text style={styles.feedbackButtonText}>
-                {answerFeedback.is_correct ? 'TIẾP TỤC' : 'ĐÃ HIỂU'}
+                {hearts === 0 ? 'XEM KẾT QUẢ' : answerFeedback.is_correct ? 'TIẾP TỤC' : 'ĐÃ HIỂU'}
               </Text>
             )}
           </Pressable>
@@ -772,6 +864,7 @@ export default function LessonScreen() {
       ) : (
         <View style={[styles.footer, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
           <Pressable
+            accessibilityRole="button"
             disabled={!selectedAnswer?.trim() || checking || (isListeningQuestion && !currentQuestion.audio_url)}
             onPress={handleCheckAnswer}
             style={[
@@ -794,7 +887,7 @@ export default function LessonScreen() {
 }
 
 const styles = StyleSheet.create({
-  speakingInput: {
+  answerInput: {
     minHeight: 48,
     borderWidth: 1,
     borderRadius: 10,

@@ -1,19 +1,34 @@
 import { createContext, useContext, useEffect, useMemo, useState, useCallback, type ReactNode } from 'react';
-import { readToken, removeToken, request, writeToken } from '@/services/api';
+import { readToken, removeToken, request, subscribeSessionExpired, writeToken } from '@/services/api';
 
 export interface AuthUser {
   id: number;
   name: string;
+  avatar_url?: string | null;
   email: string;
   xp: number;
   streak: number;
+}
+
+interface RegistrationChallenge {
+  email: string;
+  expires_in_seconds: number;
+  resend_after_seconds: number;
+  dev_code?: string;
+}
+
+interface AuthSession {
+  token: string;
+  user: AuthUser;
 }
 
 interface AuthContextValue {
   user: AuthUser | null;
   token: string | null;
   isLoading: boolean;
-  register: (name: string, email: string, password: string) => Promise<AuthUser>;
+  startRegistration: (name: string, email: string, password: string) => Promise<RegistrationChallenge>;
+  verifyRegistration: (email: string, code: string) => Promise<AuthUser>;
+  resendRegistrationOtp: (email: string) => Promise<RegistrationChallenge>;
   login: (email: string, password: string) => Promise<AuthUser>;
   logout: () => Promise<void>;
   getCurrentUser: () => Promise<AuthUser | null>;
@@ -48,24 +63,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => { mounted = false; };
   }, []);
 
-  const login = useCallback(async (email: string, password: string): Promise<AuthUser> => {
-    const data = await request<{ token: string; user: AuthUser }>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    });
+  useEffect(() => subscribeSessionExpired(() => {
+    setToken(null);
+    setUser(null);
+  }), []);
+
+  const saveSession = useCallback(async (data: AuthSession): Promise<AuthUser> => {
     await writeToken(data.token);
     setToken(data.token);
     setUser(data.user);
     return data.user;
   }, []);
 
-  const register = useCallback(async (name: string, email: string, password: string): Promise<AuthUser> => {
-    await request<{ user: AuthUser }>('/auth/register', {
+  const login = useCallback(async (email: string, password: string): Promise<AuthUser> => {
+    return saveSession(await request<AuthSession>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }, null));
+  }, [saveSession]);
+
+  const startRegistration = useCallback((name: string, email: string, password: string) => {
+    return request<RegistrationChallenge>('/auth/register/start', {
       method: 'POST',
       body: JSON.stringify({ name, email, password }),
-    });
-    return login(email, password);
-  }, [login]);
+    }, null);
+  }, []);
+
+  const verifyRegistration = useCallback(async (email: string, code: string): Promise<AuthUser> => {
+    return saveSession(await request<AuthSession>('/auth/register/verify', {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
+    }, null));
+  }, [saveSession]);
+
+  const resendRegistrationOtp = useCallback((email: string) => {
+    return request<RegistrationChallenge>('/auth/register/resend', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }, null);
+  }, []);
 
   const logout = useCallback(async (): Promise<void> => {
     await removeToken();
@@ -100,13 +136,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user,
     token,
     isLoading,
-    register,
+    startRegistration,
+    verifyRegistration,
+    resendRegistrationOtp,
     login,
     logout,
     getCurrentUser,
     updateProfile,
     changePassword,
-  }), [user, token, isLoading, register, login, logout, getCurrentUser, updateProfile, changePassword]);
+  }), [user, token, isLoading, startRegistration, verifyRegistration, resendRegistrationOtp, login, logout, getCurrentUser, updateProfile, changePassword]);
 
   return (
     <AuthContext.Provider value={value}>

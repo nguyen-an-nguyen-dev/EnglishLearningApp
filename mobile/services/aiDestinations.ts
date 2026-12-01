@@ -40,6 +40,9 @@ export function aiDestination(action: AiChatAction): AiDestination | null {
       return { href: { pathname: '/(tabs)/talk', params: { buddyVideoView: 'notebook', buddyVideoId: '' } }, label: label || 'Mở Sổ từ' };
     case 'open_review':
       return { href: '/review', label: label || 'Bắt đầu ôn tập', push: true };
+    case 'show_shop_item':
+    case 'buy_shop_item':
+      return { href: '/(tabs)/gara', label: 'Xem vật phẩm trong Gara' };
     case 'open_tab':
     case 'spotlight':
       switch (action.tab) {
@@ -49,9 +52,10 @@ export function aiDestination(action: AiChatAction): AiDestination | null {
           label: label || 'Mở thư viện video',
         };
         case 'translate': return { href: '/(tabs)/translate', label: label || 'Mở Dịch tài liệu' };
-        case 'compete': return { href: '/battle', label: label || 'Mở Thi đua' };
+        case 'compete': return { href: '/(tabs)/arena', label: label || 'Mở Thi đua' };
         case 'rankings': return { href: '/(tabs)/ranking', label: label || 'Mở bảng xếp hạng' };
-        case 'profile': return { href: '/(tabs)/settings', label: label || 'Mở cài đặt' };
+        case 'shop': return { href: '/(tabs)/gara', label: label || 'Mở Gara' };
+        case 'profile': return { href: '/(tabs)/settings', label: label || 'Mở hồ sơ' };
         default: return null;
       }
     default:
