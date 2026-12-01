@@ -29,8 +29,4 @@ impeccable.exe*
 impeccable-windows-*.exe
 
 # File tạm / patch cục bộ
-update_node.js
-run_decor_patch.cjs
-mobile/components/map/RoadsideDecor.tsx
-DOC_MAP.md
 backend/.yt-dlp-tmp/
