@@ -35,7 +35,12 @@
         }
       ],
       "expo-secure-store",
-      "expo-audio",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Cho phép Engorace sử dụng micro để trò chuyện với Bác Turbo."
+        }
+      ],
       "expo-asset",
       "expo-video"
     ],

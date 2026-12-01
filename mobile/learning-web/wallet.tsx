@@ -5,7 +5,16 @@ type Skin = { visual_key: string; style: Record<string, string | null> | null };
 
 interface Wallet {
   coins: number;
+  xp: number;
   level: number;
+  level_progress: {
+    level: number;
+    xp: number;
+    xp_into_level: number;
+    xp_for_level: number;
+    xp_to_next_level: number | null;
+    progress_ratio: number;
+  };
   streak: number;
   streak_lost: number;
   streak_lost_at: string | null;

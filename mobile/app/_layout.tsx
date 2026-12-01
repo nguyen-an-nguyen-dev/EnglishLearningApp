@@ -6,7 +6,7 @@ import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
 
 import Colors from '@/constants/Colors';
-import FloatingStudyBuddy from '@/components/FloatingStudyBuddy';
+import BacTurboAssistant from '@/components/BacTurboAssistant';
 import { BuddyVideoProvider } from '@/contexts/buddy-video-context';
 import { AppDialogProvider } from '@/contexts/app-dialog-context';
 import { AuthProvider, useAuth } from '@/contexts/auth-context';
@@ -84,7 +84,7 @@ function RootLayoutNav() {
             <Stack.Screen name="battle" options={{ headerShown: false }} />
             <Stack.Screen name="review" options={{ headerShown: false }} />
           </Stack>
-          {token && !inAuthGroup ? <FloatingStudyBuddy /> : null}
+          {token && !inAuthGroup ? <BacTurboAssistant /> : null}
         </View>
       </BuddyVideoProvider>
     </ThemeProvider>

@@ -44,6 +44,9 @@ export default function LearningWebScreen({
   const id = frameUser?.id;
   const name = frameUser?.name;
   const avatarUrl = frameUser?.avatar_url;
+  const screenBackground = mode === 'roadmap' && Platform.OS !== 'web'
+    ? '#0F1928'
+    : Colors[theme].background;
 
   useFocusEffect(useCallback(() => {
     if (mode !== 'roadmap' && mode !== 'ranking' && mode !== 'gara' && mode !== 'profile') return;
@@ -111,8 +114,10 @@ export default function LearningWebScreen({
         if (mode === 'profile') void getCurrentUser().catch(() => {});
         break;
       case 'theme':
-        if (mode === 'profile' && (event.theme === 'light' || event.theme === 'dark')) {
-          void setTheme(event.theme).catch(() => {});
+        if ((mode === 'profile' || mode === 'roadmap') && (event.theme === 'light' || event.theme === 'dark')) {
+          void setTheme(event.theme).catch((themeError: unknown) => {
+            console.error('Failed to apply theme from the embedded screen:', themeError);
+          });
         }
         break;
       case 'study':
@@ -142,7 +147,7 @@ export default function LearningWebScreen({
   const Container = Platform.OS === 'web' ? View : SafeAreaView;
   return (
     <Container
-      style={{ flex: 1, backgroundColor: Colors[theme].background }}
+      style={{ flex: 1, backgroundColor: screenBackground }}
       edges={mode === 'lesson' || mode === 'review' ? ['top', 'bottom'] : ['top']}
     >
       <LearningWebFrame
@@ -156,7 +161,7 @@ export default function LearningWebScreen({
         onError={() => setFailed(true)}
       />
       {!ready && (
-        <View pointerEvents="none" style={[styles.loading, { backgroundColor: Colors[theme].background }]}>
+        <View pointerEvents="none" style={[styles.loading, { backgroundColor: screenBackground }]}>
           <ActivityIndicator accessibilityLabel="Đang mở màn hình" color={Colors[theme].tint} />
         </View>
       )}

@@ -17,6 +17,9 @@ import {
   useWindowDimensions,
   type ScrollViewInstance,
 } from 'react-native';
+import { AudioModule, RecordingPresets, useAudioRecorder } from 'expo-audio';
+import * as Speech from 'expo-speech';
+import { Ionicons } from '@expo/vector-icons';
 import { useGlobalSearchParams, useRouter, useSegments } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors from '@/constants/Colors';
@@ -44,6 +47,7 @@ import {
 } from '@/services/ai';
 import { aiDestination, planDestination, replyActions, type AiDestination } from '@/services/aiDestinations';
 import { fetchLessonDetail, fetchUserProgress, type Lesson, type UserProgress } from '@/services/learning';
+import { transcribeAudioFile } from '@/services/speech';
 
 type BuddyView = 'chat' | 'plan' | 'history';
 type BuddyBubble = {
@@ -179,6 +183,8 @@ export default function FloatingStudyBuddy() {
   const [bubbles, setBubbles] = useState<BuddyBubble[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const [transcribingVoice, setTranscribingVoice] = useState(false);
   const [draft, setDraft] = useState<{ chatId: number; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -199,6 +205,11 @@ export default function FloatingStudyBuddy() {
   const movedRef = useRef(false);
   const threadRef = useRef<ScrollViewInstance | null>(null);
   const breathe = useRef(new Animated.Value(0)).current;
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recordingVoiceRef = useRef(false);
+  const startingVoiceRef = useRef(false);
+  const transcriptionAbortRef = useRef<AbortController | null>(null);
+  const visibleRef = useRef(false);
 
   const route = segments.map(String).join('/');
   const inReview = segments.some((segment) => String(segment) === 'review');
@@ -273,6 +284,20 @@ export default function FloatingStudyBuddy() {
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => () => {
+    transcriptionAbortRef.current?.abort();
+    Speech.stop();
+    if (recordingVoiceRef.current) {
+      recordingVoiceRef.current = false;
+      void audioRecorder.stop().catch((stopError: unknown) => {
+        console.warn('Could not stop Bác Turbo voice recording on unmount:', stopError);
+      });
+    }
+    void AudioModule.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch((modeError: unknown) => {
+      console.warn('Could not restore audio mode on unmount:', modeError);
+    });
+  }, [audioRecorder]);
+
   useEffect(() => {
     if (!token) return;
     let active = true;
@@ -281,7 +306,7 @@ export default function FloatingStudyBuddy() {
         if (active) setProgress(data);
       })
       .catch((loadError: unknown) => {
-        console.warn('Could not load learning context for En Buddy:', loadError);
+        console.warn('Could not load learning context for Bác Turbo:', loadError);
       });
     return () => { active = false; };
   }, [token]);
@@ -299,7 +324,7 @@ export default function FloatingStudyBuddy() {
         if (active) setLesson(data);
       })
       .catch((loadError: unknown) => {
-        console.warn('Could not load current lesson context for En Buddy:', loadError);
+        console.warn('Could not load current lesson context for Bác Turbo:', loadError);
       });
     return () => { active = false; };
   }, [lessonId]);
@@ -405,14 +430,29 @@ export default function FloatingStudyBuddy() {
   }, [bubbles, sending, view]);
 
   const openBuddy = useCallback(() => {
+    visibleRef.current = true;
     setView('chat');
     setVisible(true);
   }, []);
 
   const closeBuddy = useCallback(() => {
     Keyboard.dismiss();
+    visibleRef.current = false;
+    transcriptionAbortRef.current?.abort();
+    transcriptionAbortRef.current = null;
+    Speech.stop();
+    if (recordingVoiceRef.current) {
+      recordingVoiceRef.current = false;
+      setRecordingVoice(false);
+      void audioRecorder.stop().catch((stopError: unknown) => {
+        console.warn('Could not stop Bác Turbo voice recording:', stopError);
+      });
+    }
+    void AudioModule.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch((modeError: unknown) => {
+      console.warn('Could not restore audio mode after closing Bác Turbo:', modeError);
+    });
     setVisible(false);
-  }, []);
+  }, [audioRecorder]);
 
   const panResponder = useRef(
     PanResponder.create({
@@ -447,9 +487,14 @@ export default function FloatingStudyBuddy() {
     }),
   ).current;
 
-  async function send(text: string, intent: ChatIntent = 'chat') {
+  async function send(
+    text: string,
+    intent: ChatIntent = 'chat',
+    options: { speakReply?: boolean } = {},
+  ) {
     const trimmed = text.trim();
     if (!trimmed || sendingRef.current) return;
+    Speech.stop();
     sendingRef.current = true;
     let selection = selectChat(selectionRef.current.chatId);
     setSending(true);
@@ -481,6 +526,9 @@ export default function FloatingStudyBuddy() {
             actions: replyActions(result),
           },
         ]);
+        if (options.speakReply && visibleRef.current) {
+          Speech.speak(result.aiMessage.content, { language: 'vi-VN', rate: 0.96 });
+        }
       }
       void refreshChats();
     } catch (sendError) {
@@ -491,6 +539,70 @@ export default function FloatingStudyBuddy() {
       sendingRef.current = false;
       setDraft(null);
       setSending(false);
+    }
+  }
+
+  async function toggleVoiceCapture() {
+    if (recordingVoiceRef.current) {
+      recordingVoiceRef.current = false;
+      setRecordingVoice(false);
+      setTranscribingVoice(true);
+      const controller = new AbortController();
+      transcriptionAbortRef.current = controller;
+      try {
+        await audioRecorder.stop();
+        const uri = audioRecorder.uri;
+        if (!uri) throw new Error('Không lưu được đoạn ghi âm. Hãy thử lại nhé.');
+        if (!token) throw new Error('Bạn cần đăng nhập lại để gửi giọng nói.');
+        const transcript = await transcribeAudioFile(uri, token, controller.signal);
+        if (controller.signal.aborted) return;
+        const text = transcript.text.trim();
+        if (!text) {
+          setError('Mình chưa nghe rõ. Hãy thử nói lại nhé.');
+          return;
+        }
+        await send(text, 'chat', { speakReply: true });
+      } catch (voiceError) {
+        if (!controller.signal.aborted) {
+          setError(voiceError instanceof Error ? voiceError.message : 'Không thể xử lý giọng nói. Hãy thử lại nhé.');
+        }
+      } finally {
+        if (transcriptionAbortRef.current === controller) transcriptionAbortRef.current = null;
+        setTranscribingVoice(false);
+        void AudioModule.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch((modeError: unknown) => {
+          console.warn('Could not restore audio mode after recording:', modeError);
+        });
+      }
+      return;
+    }
+
+    if (sendingRef.current || transcribingVoice || startingVoiceRef.current) return;
+    startingVoiceRef.current = true;
+    try {
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
+      if (!permission.granted) {
+        setError('Cho phép Engorace dùng micro để trò chuyện với Bác Turbo.');
+        return;
+      }
+      if (!visibleRef.current) return;
+      Speech.stop();
+      setError(null);
+      await AudioModule.setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await audioRecorder.prepareToRecordAsync();
+      if (!visibleRef.current) {
+        await AudioModule.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+        return;
+      }
+      audioRecorder.record();
+      recordingVoiceRef.current = true;
+      setRecordingVoice(true);
+    } catch (voiceError) {
+      setError(voiceError instanceof Error ? voiceError.message : 'Không thể bắt đầu ghi âm. Hãy thử lại nhé.');
+      void AudioModule.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch((modeError: unknown) => {
+        console.warn('Could not restore audio mode after recording failed:', modeError);
+      });
+    } finally {
+      startingVoiceRef.current = false;
     }
   }
 
@@ -574,7 +686,7 @@ export default function FloatingStudyBuddy() {
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Gọi En Buddy"
+            accessibilityLabel="Gọi Bác Turbo"
             onPress={openBuddy}
             style={styles.launcherHitArea}
           >
@@ -605,13 +717,13 @@ export default function FloatingStudyBuddy() {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={[styles.modalRoot, { paddingTop: insets.top + 8, paddingBottom: Math.max(insets.bottom, 12) + 8 }]}
         >
-          <Pressable accessibilityLabel="Đóng En Buddy" onPress={closeBuddy} style={styles.scrim} />
+          <Pressable accessibilityLabel="Đóng Bác Turbo" onPress={closeBuddy} style={styles.scrim} />
           <View style={[styles.panel, panelBackground, { height: panelHeight, maxHeight: panelHeight }]}>
             <View style={[styles.header, { borderBottomColor: colors.border }]}>
               <Image source={require('../assets/images/logo.png')} style={styles.headerCar} resizeMode="contain" />
               <View style={styles.headerCopy}>
-                <Text style={[styles.title, { color: colors.text }]}>En Buddy</Text>
-                <Text style={[styles.subtitle, { color: colors.textMuted }]}>Đang ngồi cạnh bạn đây</Text>
+                <Text style={[styles.title, { color: colors.text }]}>Bác Turbo</Text>
+                <Text style={[styles.subtitle, { color: colors.textMuted }]}>Hỏi đáp và luyện tập cùng bạn</Text>
               </View>
               <Pressable accessibilityRole="button" accessibilityLabel="Đóng" onPress={closeBuddy} style={styles.closeButton}>
                 <Text style={[styles.closeText, { color: colors.textMuted }]}>×</Text>
@@ -752,10 +864,15 @@ export default function FloatingStudyBuddy() {
                 </ScrollView>
 
                 <View style={[styles.composerWrap, { borderTopColor: colors.border }]}>
+                  {recordingVoice || transcribingVoice ? (
+                    <Text style={[styles.voiceStatus, { color: recordingVoice ? '#D94F4F' : colors.tint }]}>
+                      {recordingVoice ? 'Đang nghe · chạm mic để gửi' : 'Đang nhận diện giọng nói…'}
+                    </Text>
+                  ) : null}
                   <View style={[styles.composer, { backgroundColor: colors.background, borderColor: colors.border }]}>
                     <TextInput
                       accessibilityLabel="Kể mình nghe bạn đang thắc mắc gì"
-                      editable={!sending}
+                      editable={!sending && !recordingVoice && !transcribingVoice}
                       maxLength={2000}
                       onChangeText={setInput}
                       onSubmitEditing={() => void send(input)}
@@ -765,6 +882,30 @@ export default function FloatingStudyBuddy() {
                       style={[styles.input, { color: colors.text }]}
                       value={input}
                     />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={recordingVoice ? 'Dừng và gửi giọng nói' : 'Ghi âm câu hỏi'}
+                      accessibilityState={{ busy: transcribingVoice, selected: recordingVoice }}
+                      disabled={sending || (transcribingVoice && !recordingVoice)}
+                      onPress={() => void toggleVoiceCapture()}
+                      style={[
+                        styles.voiceButton,
+                        {
+                          backgroundColor: recordingVoice ? '#D94F4F' : dark ? '#162B36' : '#E9F8FC',
+                          opacity: sending || (transcribingVoice && !recordingVoice) ? 0.45 : 1,
+                        },
+                      ]}
+                    >
+                      {transcribingVoice ? (
+                        <ActivityIndicator size="small" color={colors.tint} />
+                      ) : (
+                        <Ionicons
+                          color={recordingVoice ? '#FFFFFF' : colors.tint}
+                          name={recordingVoice ? 'stop' : 'mic'}
+                          size={18}
+                        />
+                      )}
+                    </Pressable>
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Gửi tin nhắn"
@@ -791,7 +932,7 @@ export default function FloatingStudyBuddy() {
                       <Image source={require('../assets/images/logo.png')} style={styles.planCar} resizeMode="contain" />
                       <Text style={[styles.planNoteText, { color: colors.text }]}>
                         <Text style={{ color: colors.tint, fontWeight: '900' }}>
-                          {plan.aiNote ? 'En Buddy gợi ý:' : 'Kế hoạch theo tiến độ của bạn:'}
+                          {plan.aiNote ? 'Bác Turbo gợi ý:' : 'Kế hoạch theo tiến độ của bạn:'}
                         </Text>
                         {plan.aiNote ? ` ${plan.aiNote}` : ''}
                       </Text>
@@ -857,7 +998,7 @@ export default function FloatingStudyBuddy() {
                       <Pressable accessibilityRole="button" onPress={() => void openChat(chat)} style={styles.historyOpen}>
                         <Text style={[styles.historyDate, { color: colors.textMuted }]}>{formatDate(chat.updated_at)}</Text>
                         <Text numberOfLines={1} style={[styles.historyTitle, { color: chat.id === activeChatId ? colors.tint : colors.text }]}>
-                          {chat.title || 'En Buddy'}
+                          {chat.title || 'Bác Turbo'}
                         </Text>
                         <Text numberOfLines={1} style={[styles.historyPreview, { color: colors.textMuted }]}>
                           {chat.last_message || 'Chưa tán câu nào, bắt đầu nha?'}
@@ -983,7 +1124,9 @@ const styles = StyleSheet.create({
   quickText: { fontSize: 10.5, fontWeight: '800' },
   composerWrap: { paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth },
   composer: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 13, paddingRight: 5, borderWidth: 1, borderRadius: 24 },
+  voiceStatus: { alignSelf: 'center', marginBottom: 8, fontSize: 11, fontWeight: '700' },
   input: { flex: 1, maxHeight: 78, paddingVertical: 8, fontSize: 13 },
+  voiceButton: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 18 },
   sendButton: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 18 },
   sendText: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
   planBody: { paddingHorizontal: 16, paddingVertical: 14, paddingBottom: 20 },
