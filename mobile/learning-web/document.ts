@@ -33,6 +33,9 @@ const layout = `
   @media (min-width: 961px) {
     .embedded-learning .embedded-desktop-review { display: grid; position: absolute; top: 24px; right: 28px; z-index: 5; }
   }
+  @media (max-width: 1080px) {
+    .translate-page .translate-pair { align-self: center; margin-inline: auto; }
+  }
   @media (max-width: 960px) {
     .embedded-learning .roadmap-stop-card {
       position: fixed;
