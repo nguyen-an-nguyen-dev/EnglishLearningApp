@@ -1,14 +1,19 @@
+import 'dotenv/config';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { after, before, test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
+import type { Server } from 'node:http';
 
 if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
   process.env.JWT_SECRET = randomBytes(48).toString('hex');
 }
 
-const baseUrl = 'http://127.0.0.1:3000';
+let server: Server;
+let baseUrl = '';
+let email = '';
 let token = '';
+let testPool: typeof import('../src/db/pool').pool;
 const originalFetch = globalThis.fetch;
 
 async function api(path: string, init: RequestInit = {}, authenticated = true): Promise<Response> {
@@ -21,41 +26,53 @@ async function api(path: string, init: RequestInit = {}, authenticated = true): 
   });
 }
 
-async function waitForServer(): Promise<boolean> {
-  for (let attempt = 0; attempt < 30; attempt += 1) {
-    try {
-      const response = await originalFetch(`${baseUrl}/api/health`);
-      if (response.ok) return true;
-    } catch {
-      /* server still booting */
-    }
-    await delay(250);
-  }
-  return false;
-}
-
 before(async () => {
-  const up = await waitForServer();
-  if (!up) return;
+  const [{ app }, db] = await Promise.all([
+    import('../src/app'),
+    import('../src/db/pool'),
+  ]);
+  testPool = db.pool;
+  server = app.listen(0);
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Test server failed to bind.');
+  baseUrl = `http://127.0.0.1:${address.port}`;
+  email = `speech-int-${randomUUID()}@example.test`;
+
+  const register = await originalFetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Speech Integration Test', email, password: 'correct-horse-7' }),
+  });
+  assert.equal(register.status, 201);
+
   const login = await originalFetch(`${baseUrl}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'khanhlinh@engorace.demo', password: 'Engorace@2026' }),
+    body: JSON.stringify({ email, password: 'correct-horse-7' }),
   });
-  if (login.ok) {
-    const body = await login.json() as { data?: { token?: string } };
-    token = body.data?.token ?? '';
+  assert.equal(login.status, 200);
+  const body = await login.json() as { data?: { token?: string } };
+  token = body.data?.token ?? '';
+  assert.ok(token, 'expected JWT token from test login');
+});
+
+after(async () => {
+  globalThis.fetch = originalFetch;
+  if (email && testPool) {
+    await testPool.execute('DELETE FROM users WHERE email = ?', [email]);
+  }
+  if (server?.listening) {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
+  if (testPool) {
+    await testPool.end();
   }
 });
 
-after(() => {
-  globalThis.fetch = originalFetch;
-});
-
-const skip = () => (token ? false : 'backend not running or demo account missing');
-
-test('speech status advertises the providers without leaking keys', async (t) => {
-  if (skip()) return t.skip('no demo session');
+test('speech status advertises the providers without leaking keys', async () => {
   const response = await api('/api/speech/status', {}, false);
   assert.equal(response.status, 200);
   const body = await response.json() as { data: { backend: boolean; maxBytes: number } };
@@ -64,8 +81,7 @@ test('speech status advertises the providers without leaking keys', async (t) =>
   assert.equal(JSON.stringify(body).includes('apiKey'), false);
 });
 
-test('transcribe rejects a missing session and a non-audio content type', async (t) => {
-  if (skip()) return t.skip('no demo session');
+test('transcribe rejects a missing session and a non-audio content type', async () => {
   const anonymous = await originalFetch(`${baseUrl}/api/speech/transcribe`, {
     method: 'POST',
     headers: { 'Content-Type': 'audio/webm' },
@@ -82,7 +98,6 @@ test('transcribe rejects a missing session and a non-audio content type', async 
 });
 
 test('a real recorded clip is transcribed by the configured provider', async (t) => {
-  if (skip()) return t.skip('no demo session');
   const statusBody = await (await api('/api/speech/status', {}, false)).json() as {
     data: { backend: boolean };
   };
