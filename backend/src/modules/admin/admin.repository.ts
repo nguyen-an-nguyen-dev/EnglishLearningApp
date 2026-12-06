@@ -274,13 +274,20 @@ export async function insertQuestionTx(
   const connection: PoolConnection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    if (!(await lockLesson(connection, lessonId))) throw new HttpError(404, 'Lesson not found.');
+    const [[lessonMeta]] = await connection.execute<Array<RowDataPacket & { stage_id: number; cefr_level: string }>>(
+      `SELECT l.stage_id, s.cefr_level FROM lessons l JOIN stages s ON s.id = l.stage_id WHERE l.id = ? FOR UPDATE`,
+      [lessonId],
+    );
+    if (!lessonMeta) throw new HttpError(404, 'Lesson not found.');
     const sortOrder = await nextQuestionSortOrder(connection, lessonId);
+    const diffLevel = input.difficulty === 'advanced' ? 4 : input.difficulty === 'intermediate' ? 3 : 1;
     const [result] = await connection.execute<ResultSetHeader>(
       `INSERT INTO questions
-         (lesson_id, question_text, question_type, explanation, audio_url, word_bank, difficulty, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         (stage_id, lesson_id, question_text, question_type, explanation, audio_url, word_bank,
+          difficulty, cefr_level, difficulty_level, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
+        Number(lessonMeta.stage_id),
         lessonId,
         input.questionText,
         input.questionType,
@@ -288,6 +295,8 @@ export async function insertQuestionTx(
         input.audioUrl,
         input.wordBank.length > 0 ? JSON.stringify(input.wordBank) : null,
         input.difficulty,
+        lessonMeta.cefr_level ?? 'A1',
+        diffLevel,
         sortOrder,
       ],
     );

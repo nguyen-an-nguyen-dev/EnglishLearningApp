@@ -4,6 +4,7 @@ import { requireAdmin } from '../../middleware/authorize';
 import * as controller from './admin.controller';
 import * as catalog from './admin.catalog.controller';
 import * as users from './admin.users.controller';
+import * as stageTests from './admin.stage-tests.controller';
 
 /** Content console. Every route here needs a signed-in admin. */
 export const adminRouter = Router();
@@ -74,3 +75,22 @@ adminRouter.get('/stats/trend', controller.getStatsTrend);
 adminRouter.get('/stats/lessons', controller.getStatsLessons);
 adminRouter.get('/stats/content', controller.getStatsContent);
 adminRouter.get('/stats/inactive-users', controller.listInactiveUsers);
+
+// Stage Gate Tests & Question Bank
+adminRouter.get('/stage-tests', stageTests.listStageTests);
+adminRouter.post('/stage-tests', stageTests.createStageTest);
+adminRouter.get('/stage-tests/:testId', stageTests.getStageTestDetail);
+adminRouter.patch('/stage-tests/:testId', stageTests.updateStageTest);
+adminRouter.delete('/stage-tests/:testId', stageTests.deleteStageTest);
+adminRouter.post('/stage-tests/:testId/publish', stageTests.publishStageTest);
+adminRouter.post('/stage-tests/:testId/unpublish', stageTests.unpublishStageTest);
+adminRouter.post('/stage-tests/:testId/duplicate', stageTests.duplicateStageTest);
+adminRouter.put('/stage-tests/:testId/questions', stageTests.assignTestQuestions);
+adminRouter.get('/stage-tests/:testId/analytics', stageTests.getStageTestAnalytics);
+
+adminRouter.get('/stages/:stageId/question-bank', stageTests.listStageQuestionBank);
+adminRouter.post('/stages/:stageId/question-bank', stageTests.createBankQuestion);
+adminRouter.post('/stages/:stageId/question-bank/import', stageTests.importBankQuestions);
+adminRouter.get('/stages/:stageId/question-bank/export', stageTests.exportBankQuestions);
+adminRouter.patch('/question-bank/:questionId', stageTests.updateBankQuestion);
+adminRouter.delete('/question-bank/:questionId', stageTests.deleteBankQuestion);

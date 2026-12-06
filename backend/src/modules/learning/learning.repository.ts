@@ -25,9 +25,10 @@ const lessonSelect = `l.id, l.stage_id, l.code, l.title, l.topic, l.sort_order,
 
 export async function getAllStages(): Promise<StageRow[]> {
   const [rows] = await pool.execute<StageRow[]>(
-    `SELECT s.id, s.code, s.title, s.description, s.theme_key, s.accent_color, s.sort_order,
+    `SELECT s.id, s.code, s.title, s.description, s.cefr_level, s.can_do_vi, s.can_do_en,
+            s.theme_key, s.accent_color, s.sort_order,
             (SELECT COUNT(*) FROM lessons l WHERE l.stage_id = s.id AND ${playableLesson}) AS lesson_count,
-            (SELECT COUNT(*) FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.stage_id = s.id) AS question_count
+            (SELECT COUNT(*) FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.stage_id = s.id AND q.archived_at IS NULL) AS question_count
      FROM stages s
      ORDER BY s.sort_order ASC, s.id ASC`,
   );
@@ -36,9 +37,10 @@ export async function getAllStages(): Promise<StageRow[]> {
 
 export async function getStageById(stageId: number): Promise<StageRow | undefined> {
   const [rows] = await pool.execute<StageRow[]>(
-    `SELECT s.id, s.code, s.title, s.description, s.theme_key, s.accent_color, s.sort_order,
+    `SELECT s.id, s.code, s.title, s.description, s.cefr_level, s.can_do_vi, s.can_do_en,
+            s.theme_key, s.accent_color, s.sort_order,
             (SELECT COUNT(*) FROM lessons l WHERE l.stage_id = s.id AND ${playableLesson}) AS lesson_count,
-            (SELECT COUNT(*) FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.stage_id = s.id) AS question_count
+            (SELECT COUNT(*) FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.stage_id = s.id AND q.archived_at IS NULL) AS question_count
      FROM stages s
      WHERE s.id = ? LIMIT 1`,
     [stageId],
@@ -86,7 +88,9 @@ export async function getLessonById(lessonId: number): Promise<LessonRow | undef
 export async function getQuestionsByLesson(lessonId: number): Promise<QuestionRow[]> {
   const [rows] = await pool.execute<QuestionRow[]>(
     `SELECT id, lesson_id, question_text, question_type, explanation, audio_url, word_bank, difficulty, sort_order
-     FROM questions WHERE lesson_id = ? ORDER BY sort_order ASC`,
+     FROM questions
+     WHERE lesson_id = ? AND archived_at IS NULL
+     ORDER BY difficulty_level ASC, sort_order ASC`,
     [lessonId],
   );
   return rows;

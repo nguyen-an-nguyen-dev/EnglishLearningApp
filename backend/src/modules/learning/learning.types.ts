@@ -1,11 +1,15 @@
 import type { RowDataPacket } from 'mysql2';
 import type { Badge } from '../badges/badges.types';
+import type { CefrLevel, StageProgressStatus, StageTestSummary } from '../stage-tests/stage-tests.types';
 
 export interface StageRow extends RowDataPacket {
   id: number;
   code: string;
   title: string;
   description: string | null;
+  cefr_level: CefrLevel;
+  can_do_vi: string | null;
+  can_do_en: string | null;
   theme_key: string;
   accent_color: string;
   sort_order: number;
@@ -66,6 +70,9 @@ export interface Stage {
   code: string;
   title: string;
   description: string | null;
+  cefr_level: CefrLevel;
+  can_do_vi: string | null;
+  can_do_en: string | null;
   theme_key: string;
   accent_color: string;
   sort_order: number;
@@ -113,6 +120,9 @@ export interface Lesson {
 }
 
 export interface StageWithLessons extends Stage {
+  stage_status: StageProgressStatus;
+  stage_best_score: number | null;
+  stage_test: StageTestSummary | null;
   lessons: Lesson[];
 }
 
