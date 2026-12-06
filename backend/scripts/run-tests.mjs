@@ -7,7 +7,8 @@ const files = readdirSync('test')
 
 const result = spawnSync(
   process.execPath,
-  ['--import', 'tsx', '--test', ...files],
+  // The integration tests share one MariaDB database, so files must not run concurrently.
+  ['--import', 'tsx', '--test', '--test-concurrency=1', ...files],
   {
     stdio: 'inherit',
     env: { ...process.env, NODE_ENV: 'test' },
