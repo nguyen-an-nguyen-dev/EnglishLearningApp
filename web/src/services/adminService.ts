@@ -1,6 +1,8 @@
 import { requestApi } from './apiClient'
 import type {
   AdminBattleWord,
+  AdminBankQuestion,
+  AdminBankQuestionPayload,
   AdminContentStats,
   AdminDayTrend,
   AdminInactiveUser,
@@ -16,6 +18,9 @@ import type {
   AdminShopItem,
   AdminStage,
   AdminStageStat,
+  AdminStageTest,
+  AdminStageTestAnalytics,
+  AdminStageTestPayload,
   AdminStatsOverview,
   AdminVideoSegmentPayload,
   AdminVideoSegmentsResult,
@@ -355,4 +360,126 @@ export async function listAdminInactiveUsersApi(
     `/api/admin/stats/inactive-users?days=${days}&limit=${limit}`,
   )
   return data.users
+}
+
+
+// Stage Gate Tests & Question Bank
+export async function listAdminStageTestsApi(params: {
+  stageId?: number
+  status?: 'all' | 'published' | 'draft' | 'archived'
+  search?: string
+  page?: number
+  pageSize?: number
+} = {}): Promise<{ items: AdminStageTest[]; total: number; page: number; page_size: number }> {
+  const qs = new URLSearchParams()
+  if (params.stageId) qs.set('stageId', String(params.stageId))
+  if (params.status) qs.set('status', params.status)
+  if (params.search) qs.set('search', params.search)
+  if (params.page) qs.set('page', String(params.page))
+  if (params.pageSize) qs.set('pageSize', String(params.pageSize))
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return requestApi(`/api/admin/stage-tests${suffix}`)
+}
+
+export async function createAdminStageTestApi(payload: AdminStageTestPayload): Promise<AdminStageTest> {
+  const data = await requestApi<{ test: AdminStageTest }>('/api/admin/stage-tests', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+  return data.test
+}
+
+export async function updateAdminStageTestApi(
+  testId: number,
+  payload: Partial<AdminStageTestPayload>,
+): Promise<AdminStageTest> {
+  const data = await requestApi<{ test: AdminStageTest }>(`/api/admin/stage-tests/${testId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  })
+  return data.test
+}
+
+export async function publishAdminStageTestApi(testId: number): Promise<AdminStageTest> {
+  const data = await requestApi<{ test: AdminStageTest }>(`/api/admin/stage-tests/${testId}/publish`, {
+    method: 'POST',
+  })
+  return data.test
+}
+
+export async function unpublishAdminStageTestApi(testId: number): Promise<AdminStageTest> {
+  const data = await requestApi<{ test: AdminStageTest }>(`/api/admin/stage-tests/${testId}/unpublish`, {
+    method: 'POST',
+  })
+  return data.test
+}
+
+export async function duplicateAdminStageTestApi(testId: number): Promise<AdminStageTest> {
+  const data = await requestApi<{ test: AdminStageTest }>(`/api/admin/stage-tests/${testId}/duplicate`, {
+    method: 'POST',
+  })
+  return data.test
+}
+
+export async function deleteAdminStageTestApi(testId: number): Promise<{ deleted: true; archived: boolean }> {
+  return requestApi(`/api/admin/stage-tests/${testId}`, { method: 'DELETE' })
+}
+
+export async function getAdminStageTestAnalyticsApi(testId: number): Promise<AdminStageTestAnalytics> {
+  const data = await requestApi<{ analytics: AdminStageTestAnalytics }>(
+    `/api/admin/stage-tests/${testId}/analytics`,
+  )
+  return data.analytics
+}
+
+export async function listAdminStageQuestionBankApi(
+  stageId: number,
+  params: { skill?: string; difficultyLevel?: number; isForFinalTest?: boolean; search?: string } = {},
+): Promise<AdminBankQuestion[]> {
+  const qs = new URLSearchParams()
+  if (params.skill) qs.set('skill', params.skill)
+  if (params.difficultyLevel) qs.set('difficultyLevel', String(params.difficultyLevel))
+  if (params.isForFinalTest !== undefined) qs.set('isForFinalTest', String(params.isForFinalTest))
+  if (params.search) qs.set('search', params.search)
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  const data = await requestApi<{ questions: AdminBankQuestion[] }>(
+    `/api/admin/stages/${stageId}/question-bank${suffix}`,
+  )
+  return data.questions
+}
+
+export async function createAdminBankQuestionApi(
+  stageId: number,
+  payload: AdminBankQuestionPayload,
+): Promise<AdminBankQuestion> {
+  const data = await requestApi<{ question: AdminBankQuestion }>(
+    `/api/admin/stages/${stageId}/question-bank`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  )
+  return data.question
+}
+
+export async function updateAdminBankQuestionApi(
+  questionId: number,
+  payload: AdminBankQuestionPayload,
+): Promise<AdminBankQuestion> {
+  const data = await requestApi<{ question: AdminBankQuestion }>(
+    `/api/admin/question-bank/${questionId}`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+  )
+  return data.question
+}
+
+export async function deleteAdminBankQuestionApi(questionId: number): Promise<{ deleted: true; archived: boolean }> {
+  return requestApi(`/api/admin/question-bank/${questionId}`, { method: 'DELETE' })
+}
+
+export async function importAdminBankQuestionsApi(
+  stageId: number,
+  questions: unknown[],
+): Promise<{ imported: number; errors: Array<{ index: number; message: string }> }> {
+  return requestApi(`/api/admin/stages/${stageId}/question-bank/import`, {
+    method: 'POST',
+    body: JSON.stringify({ questions }),
+  })
 }

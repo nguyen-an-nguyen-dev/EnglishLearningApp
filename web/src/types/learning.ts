@@ -16,17 +16,134 @@ export interface Lesson {
   total_questions: number
 }
 
+export type StageProgressStatus = 'locked' | 'unlocked' | 'in_progress' | 'completed'
+
+export interface TestBlueprint {
+  skills: Record<string, number>
+  difficulties: { easy: number; medium: number; hard: number }
+}
+
+export interface StageTestSummary {
+  id: number
+  stage_id: number
+  title: string
+  description: string | null
+  pass_score: number
+  min_lesson_completion_pct: number
+  time_limit_minutes: number
+  question_count: number
+  retake_cooldown_minutes: number
+  blueprint: TestBlueprint
+  is_published: boolean
+  completed_lessons: number
+  total_lessons: number
+  completed_lesson_pct: number
+  eligible: boolean
+  eligibility_reason: string | null
+  attempts_count: number
+  best_score: number | null
+  passed: boolean
+  cooldown_remaining_seconds: number
+  next_retake_at: string | null
+  active_attempt_id: number | null
+}
+
 export interface Stage {
   id: number
   code: string
   title: string
   description: string | null
+  cefr_level?: 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2'
+  can_do_vi?: string | null
+  can_do_en?: string | null
   theme_key: string
   accent_color: string
   sort_order: number
   lesson_count?: number
   question_count?: number
+  stage_status?: StageProgressStatus
+  stage_best_score?: number | null
+  stage_test?: StageTestSummary | null
   lessons: Lesson[]
+}
+
+export interface AttemptQuestionView {
+  id: number
+  question_text: string
+  question_type: Question['question_type']
+  audio_url: string | null
+  word_bank: string[]
+  cefr_level: string
+  skill: string
+  topic: string | null
+  difficulty_level: number
+  answers: Array<{ id: number; answer_text: string }>
+}
+
+export interface StartedStageTestAttempt {
+  attempt_id: number
+  stage_test_id: number
+  stage_id: number
+  title: string
+  pass_score: number
+  time_limit_minutes: number
+  started_at: string
+  expires_at: string
+  remaining_seconds: number
+  saved_answers?: Record<string, string>
+  flagged_question_ids?: number[]
+  questions: AttemptQuestionView[]
+}
+
+export interface GradedAttemptItem {
+  question_id: number
+  question_text: string
+  question_type: string
+  skill: string
+  topic: string | null
+  grammar_point: string | null
+  source_reference?: string | null
+  cefr_level: string
+  difficulty_level: number
+  lesson_id: number | null
+  options?: Array<{ id: number; answer_text: string; is_correct: boolean }>
+  submitted_answer: string
+  submitted_label: string
+  correct_answer: string
+  is_correct: boolean
+  explanation: string | null
+}
+
+export interface BreakdownBucket {
+  key: string
+  correct: number
+  total: number
+  accuracy_pct: number
+}
+
+export interface StageTestAttemptResult {
+  attempt_id: number
+  stage_test_id: number
+  stage_id: number
+  status: 'submitted' | 'expired'
+  score: number
+  pass_score: number
+  correct_count: number
+  total_questions: number
+  passed: boolean
+  started_at: string
+  submitted_at: string
+  expired: boolean
+  skill_breakdown: {
+    by_skill: BreakdownBucket[]
+    by_topic: BreakdownBucket[]
+  }
+  recommended_lessons: Array<{ id: number; title: string; topic: string; missed_count: number }>
+  items: GradedAttemptItem[]
+  unlocked_next_stage: { id: number; code: string; title: string } | null
+  attempts_count: number
+  cooldown_remaining_seconds: number
+  next_retake_at: string | null
 }
 
 export interface UserProgress {

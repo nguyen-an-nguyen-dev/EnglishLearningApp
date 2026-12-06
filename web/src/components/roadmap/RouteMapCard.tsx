@@ -21,7 +21,9 @@ export type RoadmapLang = 'vi' | 'en'
 interface RouteMapCardProps {
   stages: RoadmapStage[]
   selectedLessonId?: number
+  selectedGateStageId?: number | null
   onSelect?: (lesson: RoadmapLesson) => void
+  onSelectStageGate?: (stage: RoadmapStage) => void
   lang?: RoadmapLang
   markerLabel?: (lesson: RoadmapLesson) => string
   className?: string
@@ -418,7 +420,9 @@ function normalizeAngle(value: number): number {
 export const RouteMapCard = memo(function RouteMapCard({
   stages,
   selectedLessonId,
+  selectedGateStageId = null,
   onSelect,
+  onSelectStageGate,
   lang = 'vi',
   markerLabel,
   className,
@@ -476,8 +480,31 @@ export const RouteMapCard = memo(function RouteMapCard({
     ?? [...nodes].reverse().find((node) => node.lesson.status === 'done')
     ?? nodes[0]
   const selectedNode = nodes.find((node) => node.lesson.id === selectedLessonId) ?? currentNode
+
+  // If the learner finished every lesson in their current unlocked stage and is
+  // waiting to pass its Stage Gate Test, drive the car up and park right in front of the barrier.
+  const waitingGateStageIndex = useMemo(() => {
+    const hasCurrent = nodes.some((node) => node.lesson.status === 'current')
+    if (hasCurrent) return -1
+    return stages.findIndex(
+      (stage) =>
+        stage.stageStatus !== 'locked'
+        && stage.stageStatus !== 'completed'
+        && stage.stageTest
+        && !stage.stageTest.passed
+        && stage.totalCount > 0
+        && stage.completedCount >= stage.totalCount,
+    )
+  }, [nodes, stages])
+
+  const waitingGateY = waitingGateStageIndex >= 0
+    ? stageBand(geometry, waitingGateStageIndex).top + stageBand(geometry, waitingGateStageIndex).height - 14
+    : null
+
   const currentLength = currentNode ? roadPath.nodeLengths[currentNode.lesson.id] ?? 0 : 0
-  const progressLength = Math.max(0, currentLength - CAR_STOP_GAP)
+  const progressLength = waitingGateY !== null && currentNode
+    ? Math.max(0, currentLength + Math.max(0, waitingGateY - currentNode.y) - 52)
+    : Math.max(0, currentLength - CAR_STOP_GAP)
 
   const roadRef = useRef<SVGPathElement | null>(null)
   const carRef = useRef<SVGGElement | null>(null)
@@ -493,10 +520,23 @@ export const RouteMapCard = memo(function RouteMapCard({
     const carEl = car
 
     const totalLength = roadEl.getTotalLength()
-    const targetLength = Math.min(
+    let targetLength = Math.min(
       totalLength,
       Math.max(0, (roadPath.nodeLengths[currentNode.lesson.id] ?? 0) - CAR_STOP_GAP),
     )
+
+    if (waitingGateY !== null) {
+      // Binary-search the exact SVG path length where y reaches (waitingGateY - 56) so the car nose stops cleanly before the barrier.
+      const stopY = waitingGateY - 56
+      let lo = 0
+      let hi = totalLength
+      for (let i = 0; i < 18; i += 1) {
+        const mid = (lo + hi) / 2
+        if (roadEl.getPointAtLength(mid).y < stopY) lo = mid
+        else hi = mid
+      }
+      targetLength = Math.min(totalLength, Math.max(0, (lo + hi) / 2))
+    }
 
     function tangentAt(length: number): number {
       const before = roadEl.getPointAtLength(Math.max(0, length - 8))
@@ -562,7 +602,7 @@ export const RouteMapCard = memo(function RouteMapCard({
       carAnimationRef.current = null
       carEl.classList.remove('is-moving')
     }
-  }, [roadPath, currentNode])
+  }, [roadPath, currentNode, waitingGateY])
 
   const copy = lang === 'en'
     ? {
@@ -648,8 +688,8 @@ export const RouteMapCard = memo(function RouteMapCard({
           ))}
 
           <g filter={`url(#${roadShadowId})`}>
-            <path d={roadPath.d} fill="none" stroke="#A9B6C3" strokeWidth="58" strokeLinecap="round" />
-            <path ref={roadRef} d={roadPath.d} fill="none" stroke="#C7D1DC" strokeWidth="52" strokeLinecap="round" />
+            <path d={roadPath.d} fill="none" stroke="#A9B6C3" strokeWidth="58" strokeLinecap="butt" />
+            <path ref={roadRef} d={roadPath.d} fill="none" stroke="#C7D1DC" strokeWidth="52" strokeLinecap="butt" />
             <g>
               <path
                 d={roadPath.d}
@@ -678,16 +718,208 @@ export const RouteMapCard = memo(function RouteMapCard({
             />
           </g>
 
+          {nodes[0] && (
+            <g
+              className="roadmap-start-line"
+              transform={`translate(${nodes[0].x}, ${ROADMAP_LAYOUT.topPad + 8})`}
+              aria-hidden="true"
+            >
+              <rect x="-29" y="-2" width="58" height="18" rx="3" fill="#14203A" />
+              {[0, 1].map((row) =>
+                [0, 1, 2, 3, 4, 5].map((col) => (
+                  <rect
+                    key={`${row}-${col}`}
+                    x={-26 + col * 8.66}
+                    y={row * 7}
+                    width="8.67"
+                    height="7"
+                    fill={(row + col) % 2 === 0 ? '#FFFFFF' : '#14203A'}
+                  />
+                )),
+              )}
+            </g>
+          )}
+
           {nodes.map((node) => (
             <LessonMarker
               key={node.lesson.id}
               node={node}
-              isSelected={node.lesson.id === selectedNode?.lesson.id}
+              isSelected={node.lesson.id === selectedNode?.lesson.id && selectedGateStageId === null}
               onSelect={onSelect}
               label={getMarkerLabel(node.lesson)}
               lang={lang}
             />
           ))}
+
+          {stages.map((stage, stageIndex) => {
+            if (!stage.stageTest) return null
+            const band = stageBand(geometry, stageIndex)
+            const gateY = band.top + band.height - 14
+            const stageNodes = nodes.filter((n) => n.stageIndex === stageIndex)
+            const lastNode = stageNodes[stageNodes.length - 1]
+            const nextNode = nodes.find((n) => n.stageIndex === stageIndex + 1)
+
+            // Evaluate the exact road cubic Bezier center X at gateY
+            let gateX = lastNode ? lastNode.x : 560
+            if (lastNode && nextNode && gateY > lastNode.y && gateY < nextNode.y) {
+              const y0 = lastNode.y
+              const y3 = nextNode.y
+              const midY = (y0 + y3) / 2
+              const x0 = lastNode.x
+              const x3 = nextNode.x
+              let lo = 0
+              let hi = 1
+              for (let i = 0; i < 16; i += 1) {
+                const t = (lo + hi) / 2
+                const mt = 1 - t
+                const yAtT = mt * mt * mt * y0 + 3 * mt * mt * t * midY + 3 * mt * t * t * midY + t * t * t * y3
+                if (yAtT < gateY) lo = t
+                else hi = t
+              }
+              const t = (lo + hi) / 2
+              const mt = 1 - t
+              gateX = mt * mt * mt * x0 + 3 * mt * mt * t * x0 + 3 * mt * t * t * x3 + t * t * t * x3
+            }
+
+            const test = stage.stageTest
+            const isSelected = selectedGateStageId === stage.id
+            const isLocked = stage.stageStatus === 'locked'
+            const isPassed = test.passed || stage.stageStatus === 'completed'
+            const isCooldown = !isLocked && !isPassed && test.cooldown_remaining_seconds > 0
+            const isReady = !isLocked && !isPassed && test.eligible
+
+            const stripeColor = isReady
+              ? '#FFD23F'
+              : isCooldown
+                ? '#FF5A5F'
+                : isLocked
+                  ? '#9DB2CF'
+                  : '#FF5A5F'
+            const stripeAlt = isReady ? '#14203A' : '#FFFFFF'
+            const lampColor = isPassed
+              ? '#38C98A'
+              : isReady
+                ? '#FFD23F'
+                : isCooldown
+                  ? '#FF5A5F'
+                  : isLocked
+                    ? '#9DB2CF'
+                    : '#FF8A5C'
+            const barClipId = `${uid}-gate-bar-${stage.id}`
+
+            return (
+              <g
+                key={`gate-${stage.id}`}
+                className={`roadmap-gate-marker${isSelected ? ' is-selected' : ''}`}
+                data-gate-stage-id={stage.id}
+                transform={`translate(${gateX.toFixed(1)}, ${gateY})`}
+                role="button"
+                tabIndex={0}
+                aria-label={`${test.title} (${isPassed ? 'Đã mở' : isReady ? 'Sẵn sàng thi' : 'Đang chặn'})`}
+                style={{ cursor: 'pointer' }}
+                onClick={() => onSelectStageGate?.(stage)}
+                onKeyDown={(e: KeyboardEvent<SVGGElement>) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onSelectStageGate?.(stage)
+                  }
+                }}
+              >
+                <defs>
+                  <clipPath id={barClipId}>
+                    <rect x="-42" y="-6" width="84" height="12" rx="5" />
+                  </clipPath>
+                </defs>
+
+                {/* Invisible generous click hit-area across the road */}
+                <rect
+                  className="roadmap-gate-hit"
+                  x="-58"
+                  y="-24"
+                  width="116"
+                  height="44"
+                  rx="14"
+                  fill="transparent"
+                />
+
+                {/* Selection ring */}
+                {isSelected && (
+                  <rect
+                    x="-60"
+                    y="-22"
+                    width="120"
+                    height="42"
+                    rx="14"
+                    fill="none"
+                    stroke="#14203A"
+                    strokeWidth="2.5"
+                    strokeDasharray="5 4"
+                  />
+                )}
+
+                {/* Barrier arm: smoothly pivots open around the left hinge post (-44, 0) when passed */}
+                <g className={`roadmap-gate-arm${isPassed ? ' is-open' : ''}`}>
+                  <g clipPath={`url(#${barClipId})`}>
+                    <rect x="-42" y="-6" width="84" height="12" fill={stripeAlt} />
+                    {[-40, -24, -8, 8, 24, 40].map((sx) => (
+                      <polygon
+                        key={sx}
+                        points={`${sx},-6 ${sx + 9},-6 ${sx + 3},6 ${sx - 6},6`}
+                        fill={isPassed ? '#38C98A' : stripeColor}
+                      />
+                    ))}
+                  </g>
+                  <rect x="-42" y="-6" width="84" height="12" rx="5" fill="none" stroke="#14203A" strokeWidth="2.4" />
+                </g>
+
+                {/* Left barrier post (hinge side — cleanly outside left road curb) */}
+                <g transform="translate(-44, 0)">
+                  <rect x="-7" y="-12" width="14" height="24" rx="4" fill="#EEF5FB" stroke="#14203A" strokeWidth="2.4" />
+                  <rect x="-9" y="8" width="18" height="6" rx="2.5" fill="#4A5B78" stroke="#14203A" strokeWidth="2.2" />
+                  <circle cx="0" cy="-14" r="5" fill={lampColor} stroke="#14203A" strokeWidth="2.2" />
+                  <circle cx="0" cy="0" r="3" fill="#14203A" />
+                </g>
+
+                {/* Right barrier post (latch side — cleanly outside right road curb) */}
+                <g transform="translate(44, 0)">
+                  <rect x="-7" y="-12" width="14" height="24" rx="4" fill="#EEF5FB" stroke="#14203A" strokeWidth="2.4" />
+                  <rect x="-9" y="8" width="18" height="6" rx="2.5" fill="#4A5B78" stroke="#14203A" strokeWidth="2.2" />
+                  <circle cx="0" cy="-14" r="5" fill={lampColor} stroke="#14203A" strokeWidth="2.2" />
+                </g>
+
+                {/* Center status medallion on the barrier (fades out smoothly as bar raises) */}
+                <g className={`roadmap-gate-medallion${isPassed ? ' is-open' : ''}`}>
+                  <circle r="13" fill={lampColor} stroke="#14203A" strokeWidth="2.5" />
+                  {isReady ? (
+                    <path
+                      d="M-4 -4H4V0C4 2.5 2.2 4 0 4C-2.2 4 -4 2.5 -4 0Z M0 4V7 M-3 7H3"
+                      fill="none"
+                      stroke="#14203A"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  ) : isCooldown ? (
+                    <g fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <circle r="5.5" />
+                      <path d="M0 -3V0L2.2 1.5" />
+                    </g>
+                  ) : (
+                    <g fill="none" stroke="#14203A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="-4.5" y="-1" width="9" height="6.5" rx="1.5" />
+                      <path d="M-2.5 -1V-3.2A2.5 2.5 0 0 1 2.5 -3.2V-1" />
+                    </g>
+                  )}
+                </g>
+
+                {isPassed && (
+                  <g transform="translate(44, -14)">
+                    <path d="M-2.2 0L-0.6 1.8L2.6 -1.8" fill="none" stroke="#14203A" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </g>
+                )}
+              </g>
+            )
+          })}
 
           {fog && (
             <g className="roadmap-fog" pointerEvents="none" aria-hidden="true">

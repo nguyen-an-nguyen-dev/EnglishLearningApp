@@ -1,4 +1,4 @@
-import type { Stage } from './types/learning'
+import type { Stage, StageProgressStatus, StageTestSummary } from './types/learning'
 
 export const STAGE_THEMES = ['forest', 'river', 'autumn', 'alpine', 'coast', 'sakura'] as const
 export type StageThemeKey = (typeof STAGE_THEMES)[number]
@@ -31,6 +31,12 @@ export interface RoadmapStage {
   code: string
   title: string
   description: string | null
+  cefrLevel: string
+  canDoVi: string | null
+  canDoEn: string | null
+  stageStatus: StageProgressStatus
+  stageBestScore: number | null
+  stageTest: StageTestSummary | null
   theme: StageThemeKey
   accent: string
   sortOrder: number
@@ -125,6 +131,12 @@ export function buildRoadmap(stages: Stage[]): RoadmapStage[] {
         code: stage.code,
         title: stage.title,
         description: stage.description,
+        cefrLevel: stage.cefr_level ?? `A${Math.min(2, stageIndex + 1)}`,
+        canDoVi: stage.can_do_vi ?? null,
+        canDoEn: stage.can_do_en ?? null,
+        stageStatus: stage.stage_status ?? (stageIndex === 0 ? 'unlocked' : 'locked'),
+        stageBestScore: stage.stage_best_score ?? null,
+        stageTest: stage.stage_test ?? null,
         theme,
         accent,
         sortOrder: stage.sort_order,

@@ -1364,22 +1364,42 @@ html.lp-active .landing-page-wrapper {
 .auth-tab:hover { color: var(--ink); }
 .auth-tab-active { background: var(--paper); color: var(--brand-800); box-shadow: 0 1px 3px rgb(12 78 110 / 10%); }
 .auth-social { display: grid; gap: 8px; justify-items: center; }
-.auth-social-row { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.auth-social-row { display: flex; align-items: center; justify-content: center; gap: 20px; }
 .auth-social-btn {
   display: grid;
-  width: 46px;
-  height: 46px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
   place-items: center;
   border: 0;
-  border-radius: 10px;
-  background: none;
+  background: transparent;
+  box-shadow: none;
   cursor: pointer;
-  transition: background 150ms ease, transform 150ms ease;
+  transition: transform 150ms ease, opacity 150ms ease;
 }
-.auth-social-btn:hover { background: var(--brand-100); transform: translateY(-1px); }
+.auth-social-btn:hover { background: transparent; transform: scale(1.08); }
 .auth-social-btn svg,
-.auth-social-btn img { display: block; }
-.auth-social-google { display: grid; place-items: center; }
+.auth-social-btn img { display: block; width: 36px; height: 36px; background: transparent; }
+.auth-social-google-wrap {
+  position: relative;
+  display: inline-grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform 150ms ease;
+}
+.auth-social-google-wrap:hover { transform: scale(1.08); }
+.auth-social-google-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  opacity: 0.001;
+  cursor: pointer;
+}
 .auth-social-error {
   margin: 2px 0 0;
   color: var(--danger-600);
