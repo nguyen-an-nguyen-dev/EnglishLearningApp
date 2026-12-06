@@ -1,0 +1,653 @@
+/* Stage Gate Card & Stage Test Modal — exact Light & Dark design tokens */
+.st-theme-light {
+  --st-k: #14203a;
+  --st-pn: #ffffff;
+  --st-p2: #eef5fb;
+  --st-tx: #14203a;
+  --st-mu: #4a5b78;
+  --st-bg2: #f2f9fd;
+  --st-line: #dbe5f1;
+  --st-hes: #9db2cf;
+  --st-gok: #d7f5e4;
+  --st-gno: #ffe1e1;
+  --st-gokt: #0b7a4b;
+  --st-gnot: #c0262d;
+}
+
+.st-theme-dark {
+  --st-k: #060b16;
+  --st-pn: #16253f;
+  --st-p2: #22324f;
+  --st-tx: #eaf2ff;
+  --st-mu: #9db2cf;
+  --st-bg2: #12203a;
+  --st-line: #22324f;
+  --st-hes: #3a4d70;
+  --st-gok: #143a2c;
+  --st-gno: #40202c;
+  --st-gokt: #3ddc97;
+  --st-gnot: #ff8a8e;
+}
+
+/* Shared typography & primitives */
+.st-scope {
+  font: 500 15px/1.4 'Be Vietnam Pro', system-ui, sans-serif;
+  color: var(--st-tx);
+}
+
+.st-scope .st-tb b,
+.st-scope .st-big,
+.st-scope .st-qt,
+.st-scope .st-bt,
+.st-scope .st-stt b,
+.st-scope .st-sgh b,
+.st-scope .st-chp,
+.st-scope .st-mod > b,
+.st-scope .st-ring b,
+.st-scope .st-unl b,
+.st-scope .st-ol,
+.st-scope .st-tm,
+.st-scope .st-nvt {
+  font-family: 'Baloo 2', 'Be Vietnam Pro', sans-serif;
+}
+
+.st-mu { color: var(--st-mu); }
+.st-s { font-size: 13px; font-weight: 600; }
+.st-i { font-style: italic; font-weight: 500; }
+.st-warn { color: var(--st-gnot); }
+
+/* Stage Gate Card (5 states at the end of a stage) */
+.st-sg {
+  border: 2.5px solid var(--st-k);
+  border-radius: 16px;
+  background: var(--st-pn);
+  box-shadow: 0 4px 0 var(--st-k);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--st-tx);
+}
+.st-sg.is-lk { background: var(--st-p2); }
+.st-sg.is-ok { background: var(--st-gok); }
+.st-sg.is-cd { background: var(--st-gno); }
+
+.st-sgh { display: flex; gap: 10px; align-items: center; }
+.st-sgi {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 2px solid var(--st-k);
+  display: grid;
+  place-items: center;
+  background: #ffd23f;
+  color: #14203a;
+  flex: none;
+}
+.st-sg.is-lk .st-sgi { background: var(--st-hes); color: #14203a; }
+.st-sg.is-ok .st-sgi { background: #38c98a; color: #14203a; }
+.st-sg.is-cd .st-sgi { background: #ff5a5f; color: #ffffff; }
+.st-sgh b { display: block; font-size: 16px; line-height: 1.2; }
+.st-sgh span:not(.st-sgi) { font-size: 12px; color: var(--st-mu); font-weight: 700; }
+.st-sgb { flex: 1; font-size: 13px; font-weight: 600; }
+.st-sgb p { margin: 4px 0; }
+
+.st-pb {
+  height: 14px;
+  border: 3px solid var(--st-k);
+  border-radius: 999px;
+  background: var(--st-p2);
+  overflow: hidden;
+  flex: 1;
+}
+.st-pb i {
+  display: block;
+  height: 100%;
+  background: #19b6f0;
+  border-right: 3px solid var(--st-k);
+  transition: width 0.25s ease;
+}
+.st-pb i.is-full,
+.st-sbr i.is-full {
+  border-right: 0;
+}
+
+.st-bt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 44px;
+  border: 3px solid var(--st-k);
+  border-radius: 14px;
+  font-weight: 800;
+  font-size: 15px;
+  box-shadow: 0 4px 0 var(--st-k);
+  color: #14203a;
+  text-align: center;
+  padding: 0 14px;
+  cursor: pointer;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+.st-bt:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 var(--st-k);
+}
+.st-bt.go { background: #ffd23f; color: #14203a; }
+.st-bt.gh { background: var(--st-pn); color: var(--st-tx); }
+.st-bt.off,
+.st-bt:disabled {
+  background: var(--st-p2);
+  color: var(--st-mu);
+  border-color: var(--st-hes);
+  box-shadow: 0 4px 0 var(--st-hes);
+  cursor: not-allowed;
+}
+
+/* Modal Backdrop & Screen Shell */
+.st-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(10, 18, 34, 0.62);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.st-scr {
+  position: relative;
+  width: min(960px, 100%);
+  height: min(740px, 92vh);
+  border: 3px solid var(--st-k);
+  border-radius: 22px;
+  background: var(--st-bg2);
+  box-shadow: 0 6px 0 var(--st-k);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.st-tb {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  background: var(--st-pn);
+  border-bottom: 3px solid var(--st-k);
+  flex: none;
+}
+.st-tb b { font-size: 18px; flex: 1; }
+.st-bk {
+  width: 36px;
+  height: 36px;
+  border: 2px solid var(--st-k);
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--st-p2);
+  color: var(--st-tx);
+  cursor: pointer;
+}
+.st-tm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 2px solid var(--st-k);
+  border-radius: 999px;
+  padding: 3px 12px;
+  font-size: 16px;
+  font-weight: 800;
+  background: #fff3b8;
+  color: #14203a;
+  font-variant-numeric: tabular-nums;
+}
+.st-tm.w { background: #ff5a5f; color: #ffffff; }
+.st-rv { font: 700 13px 'Be Vietnam Pro'; color: var(--st-mu); }
+
+.st-ct {
+  flex: 1;
+  padding: 20px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  min-width: 0;
+}
+.st-ct.c { gap: 14px; }
+
+.st-mr { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.st-chp {
+  display: inline-block;
+  border: 2px solid var(--st-k);
+  border-radius: 999px;
+  padding: 2px 12px;
+  font-size: 13px;
+  font-weight: 800;
+}
+.st-chp-btn {
+  cursor: pointer;
+  background: var(--st-p2);
+  color: var(--st-tx);
+}
+.st-chp-btn:hover { background: #ffd23f; color: #14203a; }
+
+.st-cd {
+  border: 2px solid var(--st-k);
+  border-radius: 14px;
+  background: var(--st-pn);
+  padding: 10px 14px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.st-g4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.st-stt {
+  border: 2px solid var(--st-k);
+  border-radius: 14px;
+  background: var(--st-pn);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+}
+.st-stt span {
+  font-size: 11px;
+  color: var(--st-mu);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.st-stt b { font-size: 19px; }
+
+.st-bx {
+  border: 2px solid var(--st-k);
+  border-radius: 14px;
+  background: var(--st-pn);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.st-bxt {
+  font: 800 12px 'Be Vietnam Pro';
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--st-mu);
+}
+.st-mix {
+  display: flex;
+  border: 2px solid var(--st-k);
+  border-radius: 10px;
+  overflow: hidden;
+  height: 28px;
+}
+.st-mix i {
+  display: grid;
+  place-items: center;
+  font: 800 12px 'Baloo 2';
+  font-style: normal;
+  color: #14203a;
+  border-right: 2px solid var(--st-k);
+  white-space: nowrap;
+  padding: 0 4px;
+}
+.st-mix i:last-child { border-right: 0; }
+
+.st-rl { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; font-weight: 600; }
+.st-rl svg { flex: none; margin-top: 2px; }
+
+.st-bar2 {
+  display: flex;
+  gap: 12px;
+  padding: 14px 22px 18px;
+  background: var(--st-pn);
+  border-top: 3px solid var(--st-k);
+  flex: none;
+}
+.st-bar2 .st-bt { flex: 1; }
+
+/* Taking Screen */
+.st-pgw { display: flex; align-items: center; gap: 12px; padding: 12px 22px 0; flex: none; }
+.st-pgw b { font: 800 13px 'Baloo 2'; color: var(--st-mu); }
+
+.st-two { flex: 1; display: flex; overflow: hidden; min-height: 0; }
+.st-q { flex: 1; }
+.st-qt { font-size: 20px; font-weight: 800; line-height: 1.35; margin: 4px 0; }
+
+.st-op {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 3px solid var(--st-k);
+  border-radius: 14px;
+  background: var(--st-pn);
+  color: var(--st-tx);
+  padding: 10px 14px;
+  font: 800 16px 'Baloo 2', 'Be Vietnam Pro', sans-serif;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+}
+.st-op.on {
+  background: #ffd23f;
+  color: #14203a;
+  box-shadow: 0 4px 0 var(--st-k);
+}
+.st-ol {
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--st-k);
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  background: var(--st-p2);
+  color: var(--st-tx);
+  flex: none;
+}
+.st-op.on .st-ol { background: #ffffff; color: #14203a; }
+.st-op em {
+  margin-left: auto;
+  font: 800 11px 'Be Vietnam Pro';
+  font-style: normal;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.st-op.no { background: var(--st-gno); border-color: #ff5a5f; cursor: default; }
+.st-op.no em { color: var(--st-gnot); }
+.st-op.yes { background: var(--st-gok); border-color: #38c98a; cursor: default; }
+.st-op.yes em { color: var(--st-gokt); }
+
+.st-qa { margin-top: auto; padding-top: 8px; padding-bottom: 4px; flex-shrink: 0; }
+.st-fl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 2px solid var(--st-k);
+  border-radius: 10px;
+  padding: 5px 12px;
+  font: 700 13px 'Be Vietnam Pro';
+  background: var(--st-pn);
+  color: var(--st-tx);
+  cursor: pointer;
+}
+.st-fl.is-on { background: #ff9f2e; color: #14203a; }
+
+.st-nv {
+  width: 224px;
+  border-left: 3px solid var(--st-k);
+  background: var(--st-pn);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: none;
+  overflow-y: auto;
+}
+.st-nvt { font-size: 14px; font-weight: 800; }
+.st-ng { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.st-nq {
+  height: 28px;
+  border: 2px solid var(--st-k);
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font: 800 12px 'Baloo 2';
+  background: var(--st-pn);
+  color: var(--st-tx);
+  position: relative;
+  cursor: pointer;
+  padding: 0;
+}
+.st-nq.a { background: #19b6f0; color: #14203a; }
+.st-nq.c { background: #ffd23f; color: #14203a; box-shadow: 0 0 0 2px var(--st-k); }
+.st-nq.f::after {
+  content: '';
+  position: absolute;
+  right: -4px;
+  top: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ff9f2e;
+  border: 2px solid var(--st-k);
+}
+.st-lg { display: flex; flex-direction: column; gap: 5px; font-size: 11px; font-weight: 700; color: var(--st-mu); }
+.st-lg span { display: flex; align-items: center; gap: 6px; }
+.st-lg .st-nq { width: 15px; height: 15px; border-radius: 4px; display: inline-block; cursor: default; }
+
+/* Confirm Submit Overlay */
+.st-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(20, 32, 58, 0.55);
+  z-index: 5;
+}
+.st-mod {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(380px, calc(100% - 32px));
+  border: 3px solid var(--st-k);
+  border-radius: 22px;
+  background: var(--st-pn);
+  box-shadow: 0 6px 0 var(--st-k);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  z-index: 6;
+}
+.st-mod > b { font-size: 24px; }
+.st-ml { display: flex; flex-direction: column; gap: 8px; font-weight: 600; font-size: 14px; }
+.st-ml div { display: flex; gap: 8px; align-items: center; }
+.st-mb { display: flex; gap: 10px; }
+.st-mb .st-bt { flex: 1; }
+
+/* Result Screen */
+.st-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border: 3px solid var(--st-k);
+  border-radius: 18px;
+  padding: 14px 16px;
+  box-shadow: 0 4px 0 var(--st-k);
+}
+.st-hero.ok { background: var(--st-gok); }
+.st-hero.no { background: var(--st-gno); }
+.st-hero > div:nth-child(2) { flex: 1; }
+.st-big { font-size: 32px; font-weight: 800; line-height: 1; }
+.st-hero.ok .st-big { color: var(--st-gokt); }
+.st-hero.no .st-big { color: var(--st-gnot); }
+
+.st-tr {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  border: 3px solid var(--st-k);
+  background: #ffd23f;
+  color: #14203a;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.st-tr.no { background: #ff5a5f; color: #ffffff; }
+
+.st-ring {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 3px solid var(--st-k);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.st-ring i {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: var(--st-pn);
+  border: 3px solid var(--st-k);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-style: normal;
+  line-height: 1;
+}
+.st-ring b { font-size: 21px; }
+.st-ring span { font-size: 10px; color: var(--st-mu); font-weight: 700; }
+
+.st-sk { display: flex; flex-direction: column; gap: 4px; }
+.st-skl { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; }
+.st-skl b { font: 800 14px 'Baloo 2'; }
+.st-skl b.wk { color: var(--st-gnot); }
+.st-sbr {
+  position: relative;
+  height: 16px;
+  border: 3px solid var(--st-k);
+  border-radius: 999px;
+  background: var(--st-p2);
+  overflow: hidden;
+}
+.st-sbr i { display: block; height: 100%; border-right: 3px solid var(--st-k); }
+.st-pm {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--st-k);
+  opacity: 0.75;
+}
+
+.st-unl {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 3px solid var(--st-k);
+  border-radius: 16px;
+  background: #ffd23f;
+  color: #14203a;
+  padding: 10px 14px;
+  box-shadow: 0 4px 0 var(--st-k);
+}
+.st-ui {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 2px solid var(--st-k);
+  background: #ffffff;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.st-unl b { display: block; font-size: 17px; }
+.st-unl span { font-size: 12px; font-weight: 600; }
+
+.st-chs { display: flex; gap: 6px; flex-wrap: wrap; }
+.st-cdn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 2px dashed var(--st-hes);
+  border-radius: 14px;
+  padding: 10px 14px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* Review Screen */
+.st-tabs2 { display: flex; gap: 8px; padding: 12px 24px 0; flex: none; }
+.st-t {
+  border: 2px solid var(--st-k);
+  border-radius: 999px;
+  padding: 3px 14px;
+  font: 700 13px 'Be Vietnam Pro';
+  background: var(--st-pn);
+  color: var(--st-tx);
+  cursor: pointer;
+}
+.st-t.on { background: #ffd23f; color: #14203a; }
+.st-bad { font: 800 13px 'Baloo 2'; color: var(--st-gnot); }
+.st-good { font: 800 13px 'Baloo 2'; color: var(--st-gokt); }
+.st-ex {
+  margin-top: auto;
+  border: 2px solid var(--st-k);
+  border-radius: 14px;
+  background: var(--st-p2);
+  padding: 10px 14px;
+}
+.st-ex b { font: 800 14px 'Baloo 2'; }
+.st-ex p { margin: 4px 0 8px; font-size: 13px; font-weight: 600; }
+
+.st-alert {
+  margin: 10px 20px 0;
+  padding: 10px 14px;
+  border: 2px solid #ff5a5f;
+  border-radius: 12px;
+  background: var(--st-gno);
+  color: var(--st-gnot);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.st-text-input {
+  width: 100%;
+  padding: 12px 14px;
+  border: 3px solid var(--st-k);
+  border-radius: 14px;
+  background: var(--st-pn);
+  color: var(--st-tx);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* Floating Stage Gate Card over Roadmap */
+.roadmap-gate-popover {
+  position: absolute;
+  left: var(--card-x, 50%);
+  top: var(--card-y, 50%);
+  transform: translate(-50%, 0);
+  width: min(330px, calc(100% - 24px));
+  z-index: 22;
+}
+.roadmap-gate-popover.is-above {
+  transform: translate(-50%, -100%);
+}
+
+@media (max-width: 720px) {
+  .st-g4 { grid-template-columns: repeat(2, 1fr); }
+  .st-two { flex-direction: column; }
+  .st-nv { width: 100%; border-left: 0; border-top: 3px solid var(--st-k); }
+  .st-ng { grid-template-columns: repeat(10, 1fr); }
+}
+
+
+/* Smooth hydraulic barrier raise animation on Roadmap */
+.roadmap-gate-arm {
+  transform-box: fill-box;
+  transform-origin: 0% 50%;
+  transform: rotate(0deg);
+  transition: transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.roadmap-gate-arm.is-open {
+  transform: rotate(-58deg);
+}
+
+.roadmap-gate-medallion {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+.roadmap-gate-medallion.is-open {
+  opacity: 0;
+  transform: scale(0.5);
+  pointer-events: none;
+}

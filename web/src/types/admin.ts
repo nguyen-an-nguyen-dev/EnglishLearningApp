@@ -414,3 +414,116 @@ export interface AdminInactiveUser {
   daysInactive: number
   lessonsCompleted: number
 }
+
+export const QUESTION_SKILLS = ['vocabulary', 'grammar', 'reading', 'listening', 'speaking', 'writing'] as const
+export type QuestionSkill = (typeof QUESTION_SKILLS)[number]
+
+export const COGNITIVE_LEVELS = ['remember', 'understand', 'apply', 'analyze'] as const
+export type CognitiveLevel = (typeof COGNITIVE_LEVELS)[number]
+
+export interface AdminTestBlueprint {
+  skills: Record<string, number>
+  difficulties: { easy: number; medium: number; hard: number }
+}
+
+export interface AdminStageTest {
+  id: number
+  stage_id: number
+  stage_code: string
+  stage_title: string
+  stage_cefr_level: CefrLevel
+  title: string
+  description: string | null
+  pass_score: number
+  min_lesson_completion_pct: number
+  time_limit_minutes: number
+  question_count: number
+  shuffle_questions: boolean
+  shuffle_options: boolean
+  retake_cooldown_minutes: number
+  blueprint: AdminTestBlueprint
+  is_published: boolean
+  archived_at: string | null
+  pool_count: number
+  attempt_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface AdminStageTestPayload {
+  stage_id?: number
+  title: string
+  description: string | null
+  pass_score: number
+  min_lesson_completion_pct: number
+  time_limit_minutes: number
+  question_count: number
+  shuffle_questions: boolean
+  shuffle_options: boolean
+  retake_cooldown_minutes: number
+  blueprint: AdminTestBlueprint
+}
+
+export interface AdminBankQuestion {
+  id: number
+  stage_id: number
+  lesson_id: number | null
+  question_text: string
+  question_type: string
+  explanation: string | null
+  audio_url: string | null
+  word_bank: string[]
+  difficulty: string
+  cefr_level: CefrLevel
+  skill: QuestionSkill
+  topic: string | null
+  grammar_point: string | null
+  difficulty_level: number
+  cognitive_level: CognitiveLevel
+  source_reference: string | null
+  is_for_final_test: boolean
+  archived_at: string | null
+  answers: AdminAnswer[]
+}
+
+export interface AdminBankQuestionPayload {
+  lesson_id?: number | null
+  question_text: string
+  question_type: AdminQuestionType
+  explanation: string
+  cefr_level: CefrLevel
+  skill: QuestionSkill
+  topic: string | null
+  grammar_point: string | null
+  difficulty_level: number
+  cognitive_level: CognitiveLevel
+  source_reference: string | null
+  is_for_final_test: boolean
+  answers: Array<{ answer_text: string; is_correct: boolean }>
+}
+
+export interface AdminItemAnalysisRow {
+  question_id: number
+  question_text: string
+  skill: string
+  cefr_level: string
+  declared_difficulty: number
+  attempts: number
+  correct_count: number
+  correct_rate_pct: number
+  discrimination_index: number | null
+  flags: Array<'too_easy' | 'too_hard' | 'difficulty_mismatch' | 'low_discrimination'>
+}
+
+export interface AdminStageTestAnalytics {
+  test_id: number
+  stage_id: number
+  title: string
+  pass_score: number
+  total_attempts: number
+  pass_count: number
+  pass_rate_pct: number
+  avg_score: number | null
+  flagged_count: number
+  items: AdminItemAnalysisRow[]
+}

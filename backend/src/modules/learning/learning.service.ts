@@ -7,6 +7,11 @@ import { normalizeEnglishText } from '../../utils/english-text';
 import * as repo from './learning.repository';
 import * as gamificationRepo from '../gamification/gamification.repository';
 import { levelForXp } from '../gamification/gamification.levels';
+import {
+  assertStageUnlocked,
+  getStageTestSummariesForUser,
+  getUserStageStatusMap,
+} from '../stage-tests/stage-tests.service';
 import type {
   Answer,
   CheckAnswerInput,
@@ -64,16 +69,42 @@ export function buildLessonStates(
   return states;
 }
 
-/** Reads the curriculum order and the learner's completions in one go. */
+/** Applies stage-gate locking on top of lesson states: any lesson in a locked stage stays locked. */
+export function applyStageGating(
+  states: Map<number, LessonState>,
+  lessons: Array<{ id: number; stage_id: number }>,
+  unlockedStageIds: Set<number>,
+): Map<number, LessonState> {
+  const gated = new Map<number, LessonState>();
+  for (const lesson of lessons) {
+    if (!unlockedStageIds.has(Number(lesson.stage_id))) {
+      gated.set(lesson.id, { status: 'locked', score: null });
+    } else {
+      gated.set(lesson.id, states.get(lesson.id) ?? { status: 'locked', score: null });
+    }
+  }
+  return gated;
+}
+
+/** Reads the curriculum order, stage unlocks and the learner's completions in one go. */
 async function loadLessonStates(userId: number): Promise<Map<number, LessonState>> {
-  const [orderedIds, progressRows] = await Promise.all([
-    repo.getOrderedLessonIds(),
+  const [playableLessons, progressRows, stageStatuses] = await Promise.all([
+    repo.getPlayableLessons(),
     repo.getUserProgress(userId),
+    getUserStageStatusMap(userId),
   ]);
   const completedIds = new Set(
     progressRows.filter(isPerfectlyCompleted).map((p) => p.lesson_id),
   );
-  return buildLessonStates(orderedIds, completedIds);
+  const unlockedStageIds = new Set<number>();
+  for (const [stageId, info] of stageStatuses.entries()) {
+    if (info.status !== 'locked') unlockedStageIds.add(stageId);
+  }
+  const baseStates = buildLessonStates(
+    playableLessons.map((l) => l.id),
+    completedIds,
+  );
+  return applyStageGating(baseStates, playableLessons, unlockedStageIds);
 }
 
 export async function getStages(): Promise<Stage[]> {
@@ -83,6 +114,9 @@ export async function getStages(): Promise<Stage[]> {
     code: r.code,
     title: r.title,
     description: r.description,
+    cefr_level: r.cefr_level ?? 'A1',
+    can_do_vi: r.can_do_vi ?? null,
+    can_do_en: r.can_do_en ?? null,
     theme_key: r.theme_key,
     accent_color: r.accent_color,
     sort_order: r.sort_order,
@@ -99,6 +133,9 @@ export async function getStageById(stageId: number): Promise<Stage> {
     code: row.code,
     title: row.title,
     description: row.description,
+    cefr_level: row.cefr_level ?? 'A1',
+    can_do_vi: row.can_do_vi ?? null,
+    can_do_en: row.can_do_en ?? null,
     theme_key: row.theme_key,
     accent_color: row.accent_color,
     sort_order: row.sort_order,
@@ -113,6 +150,7 @@ export async function getLessonsByStage(
 ): Promise<Lesson[]> {
   const stage = await repo.getStageById(stageId);
   if (!stage) throw new HttpError(404, 'Stage not found.');
+  await assertStageUnlocked(userId, stageId);
 
   const [lessonRows, states] = await Promise.all([
     repo.getPlayableLessons(stageId),
@@ -141,6 +179,7 @@ export async function getLessonsByStage(
 export async function getLessonDetail(lessonId: number, userId: number): Promise<Lesson> {
   const lessonRow = await repo.getLessonById(lessonId);
   if (!lessonRow) throw new HttpError(404, 'Lesson not found.');
+  await assertStageUnlocked(userId, lessonRow.stage_id);
 
   const states = await loadLessonStates(userId);
 
@@ -190,6 +229,7 @@ export async function getLessonQuestions(
   userId: number,
 ): Promise<Question[]> {
   const lesson = await getLessonDetail(lessonId, userId);
+  await assertStageUnlocked(userId, lesson.stage_id);
 
   // Backend enforces: locked lessons cannot be loaded for answering
   if (lesson.state.status === 'locked') {
@@ -247,17 +287,24 @@ export interface UserProgressResponse {
 }
 
 export async function getUserProgress(userId: number): Promise<UserProgressResponse> {
-  const [stageRows, lessonRows, progressRows, balance] = await Promise.all([
+  const [stageRows, lessonRows, progressRows, balance, stageStatuses] = await Promise.all([
     repo.getAllStages(),
     repo.getPlayableLessons(),
     repo.getUserProgress(userId),
     fetchBalance(userId),
+    getUserStageStatusMap(userId),
   ]);
+  const stageTestSummaries = await getStageTestSummariesForUser(userId, stageStatuses);
 
   const completedIds = new Set(
     progressRows.filter(isPerfectlyCompleted).map((p) => p.lesson_id),
   );
-  const states = buildLessonStates(lessonRows.map((row) => row.id), completedIds);
+  const unlockedStageIds = new Set<number>();
+  for (const [sid, info] of stageStatuses.entries()) {
+    if (info.status !== 'locked') unlockedStageIds.add(sid);
+  }
+  const baseStates = buildLessonStates(lessonRows.map((row) => row.id), completedIds);
+  const states = applyStageGating(baseStates, lessonRows, unlockedStageIds);
 
   const totalXp = Number(balance?.xp ?? 0);
 
@@ -278,16 +325,23 @@ export async function getUserProgress(userId: number): Promise<UserProgressRespo
   }
   const stages: StageWithLessons[] = stageRows.map((stage) => {
     const lessons = lessonsByStage.get(stage.id) ?? [];
+    const statusInfo = stageStatuses.get(stage.id);
     return {
       id: stage.id,
       code: stage.code,
       title: stage.title,
       description: stage.description,
+      cefr_level: stage.cefr_level ?? 'A1',
+      can_do_vi: stage.can_do_vi ?? null,
+      can_do_en: stage.can_do_en ?? null,
       theme_key: stage.theme_key,
       accent_color: stage.accent_color,
       sort_order: stage.sort_order,
       lesson_count: lessons.length,
       question_count: lessons.reduce((total, lesson) => total + lesson.total_questions, 0),
+      stage_status: statusInfo?.status ?? 'locked',
+      stage_best_score: statusInfo?.best_score ?? null,
+      stage_test: stageTestSummaries.get(stage.id) ?? null,
       lessons,
     };
   });
@@ -362,6 +416,7 @@ export async function checkLessonAnswer(
   input: CheckAnswerInput,
 ): Promise<CheckAnswerResult> {
   const lesson = await getLessonDetail(lessonId, userId);
+  await assertStageUnlocked(userId, lesson.stage_id);
   if (lesson.state.status === 'locked') {
     throw new HttpError(403, 'This lesson is locked. Complete the previous lesson first.');
   }
@@ -399,6 +454,7 @@ export async function completeLesson(
   input: CompleteLessonInput,
 ): Promise<CompleteLessonResult> {
   const lesson = await getLessonDetail(lessonId, userId);
+  await assertStageUnlocked(userId, lesson.stage_id);
   if (lesson.state.status === 'locked') {
     throw new HttpError(403, 'This lesson is locked. Complete the previous lesson first.');
   }

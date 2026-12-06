@@ -88,15 +88,16 @@ test('lesson completion requires every answer to be correct before unlocking the
   const questionIds = [...new Set(answerRows.map((row) => row.question_id))];
   assert.ok(questionIds.length > 0, 'The first lesson must have questions.');
 
+  // Choice questions submit the answer id; every text-graded type submits the text.
+  const submittedAnswer = (row: { question_type: string; answer_id: number; answer_text: string }) =>
+    row.question_type === 'multiple_choice' || row.question_type === 'fill_choice' || row.question_type === 'listen_choice'
+      ? String(row.answer_id)
+      : row.answer_text;
+
   const correctSubmission = questionIds.map((questionId) => {
     const correct = answerRows.find((row) => row.question_id === questionId && (row.is_correct === true || row.is_correct === 1));
     assert.ok(correct, `Question ${questionId} must have a correct answer.`);
-    return {
-      questionId,
-      answer: correct.question_type === 'word_order' || correct.question_type === 'listening' || correct.question_type === 'speaking'
-        ? correct.answer_text
-        : String(correct.answer_id),
-    };
+    return { questionId, answer: submittedAnswer(correct) };
   });
   const incorrectSubmission = correctSubmission.map((answer, index) => {
     if (index > 0) return answer;
@@ -132,9 +133,7 @@ test('lesson completion requires every answer to be correct before unlocking the
   );
   assert.ok(explainedRows[0], 'The first lesson must keep an explained question.');
   const explained = explainedRows[0];
-  const explainedAnswer = explained.question_type === 'word_order' || explained.question_type === 'listening'
-    ? String(explained.answer_text)
-    : String(explained.answer_id);
+  const explainedAnswer = submittedAnswer(explained as { question_type: string; answer_id: number; answer_text: string });
   const explainedCheck = await fetch(
     `${baseUrl}/api/lessons/${lessonId}/questions/${Number(explained.question_id)}/check`,
     {
@@ -190,8 +189,14 @@ test('lesson completion requires every answer to be correct before unlocking the
       [email, speaking.question_id],
     );
     assert.equal(Number(row.total), 0, 'Read-aloud transcripts are not written to the attempts table.');
-    const incomplete = await submit(lessonId, correctSubmission.filter(({ questionId }) => questionId !== speaking.question_id));
-    assert.equal((await incomplete.json() as { data: { lesson_status: string } }).data.lesson_status, 'retry');
+    // The API rejects an empty answers array, so a missing answer can only be exercised
+    // when the lesson has another question to submit.
+    if (questionIds.length > 1) {
+      const incomplete = await submit(lessonId, correctSubmission.filter(({ questionId }) => questionId !== speaking.question_id));
+      assert.equal(incomplete.status, 200);
+      const incompleteBody = await incomplete.json() as { data?: { lesson_status: string } };
+      assert.equal(incompleteBody.data?.lesson_status, 'retry', JSON.stringify(incompleteBody));
+    }
   }
 
   const successfulAttempt = await submit(lessonId, correctSubmission);
@@ -230,9 +235,7 @@ test('lesson completion requires every answer to be correct before unlocking the
       assert.ok(correct, `Question ${questionId} must have a correct answer.`);
       return {
         questionId,
-        answer: correct.question_type === 'word_order' || correct.question_type === 'listening' || correct.question_type === 'speaking'
-          ? correct.answer_text
-          : String(correct.answer_id),
+        answer: submittedAnswer(correct),
       };
     });
 
@@ -253,8 +256,8 @@ test('lesson completion requires every answer to be correct before unlocking the
     const nextStageResponse = await fetch(`${baseUrl}/api/lessons/${Number(nextStageRows[0].id)}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    const nextStageLesson = await nextStageResponse.json() as { data: { lesson: { state: { status: string } } } };
-    assert.equal(nextStageLesson.data.lesson.state.status, 'unlocked');
+    // With Stage Gate Tests enabled, Stage 2 remains locked (403) until Stage 1's gate test is passed.
+    assert.equal(nextStageResponse.status, 403);
   }
 
   const replayAttempt = await submit(lessonId, correctSubmission);

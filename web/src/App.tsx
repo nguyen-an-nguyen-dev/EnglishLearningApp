@@ -25,7 +25,16 @@ import { formatCompact } from './utils/format'
 import { useWallet } from './context/WalletContext'
 import { adminPath, adminViewForLocation } from './admin/adminRoute'
 import { interceptLink, keepCurrentLandingEntry, navigate, useBrowserUrl } from './utils/browserNavigation'
-import { DASHBOARD_TABS, LEARNER_PATHS, learnerTabForPath, type DashboardTab } from './utils/learnerRoutes'
+import {
+  DASHBOARD_TABS,
+  LEARNER_PATHS,
+  learnerTabForPath,
+  stageTestIdForPath,
+  stageTestPath,
+  type DashboardTab,
+} from './utils/learnerRoutes'
+
+import { StageGateCard, StageTestModal } from './components/lesson/StageTestModal'
 
 const LessonPlayer = lazy(() => import('./components/lesson/LessonPlayer').then((module) => ({ default: module.LessonPlayer })))
 const VideoLearningView = lazy(() => import('./components/video/VideoLearningView').then((module) => ({ default: module.VideoLearningView })))
@@ -236,8 +245,9 @@ function Sidebar({ user, activeTab, onSelectTab, onLogout, onViewLanding, settin
   )
 }
 
-function StudyView({ user, onOpenLesson }: {
+function StudyView({ user, routeStageTestId, onOpenLesson }: {
   user: AuthUser | null
+  routeStageTestId?: number
   onOpenLesson: (lessonId: number, lessonTitle: string) => void
 }) {
   const { t, lang } = useI18n()
@@ -245,7 +255,9 @@ function StudyView({ user, onOpenLesson }: {
   const { wallet } = useWallet()
   const firstName = user?.name ? user.name.trim().split(/\s+/)[0] : 'An'
   const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [selectedGateStageId, setSelectedGateStageId] = useState<number | null>(null)
   const [cardAbove, setCardAbove] = useState(false)
+  const activeTestStageId = routeStageTestId ?? null
   const lessons = useMemo(() => flattenLessons(stages), [stages])
   const geometry = useMemo(() => buildRoadmapGeometry(stages), [stages])
   const currentLesson = useMemo(() => findCurrentLesson(stages), [stages])
@@ -337,18 +349,18 @@ function StudyView({ user, onOpenLesson }: {
    * path; re-rendering the whole map on every scroll cost over half the frame budget.
    */
   useLayoutEffect(() => {
-    if (selectedId === null) return
+    if (selectedId === null && selectedGateStageId === null) return
     const container = mapScrollRef.current
     const map = container?.closest<HTMLElement>('.study-map')
     if (!container || !map) return
 
-    const marker = container.querySelector<SVGGElement>(
-      `.roadmap-marker[data-lesson-id="${selectedId}"]`,
-    )
+    const marker = selectedGateStageId !== null
+      ? container.querySelector<SVGGElement>(`.roadmap-gate-marker[data-gate-stage-id="${selectedGateStageId}"]`)
+      : container.querySelector<SVGGElement>(`.roadmap-marker[data-lesson-id="${selectedId}"]`)
     // The marker group's box also contains the animated pulse ring and the
-    // lesson caption, so its edge moves with the animation. The hit circle is
+    // lesson caption, so its edge moves with the animation. The hit circle/rect is
     // the stable geometry that actually represents the pin.
-    const markerAnchor = marker?.querySelector<SVGCircleElement>('.roadmap-marker-hit') ?? marker
+    const markerAnchor = marker?.querySelector<SVGElement>('.roadmap-gate-hit, .roadmap-marker-hit') ?? marker
     const mapEl = map
     const desktopMap = window.matchMedia('(min-width: 961px)')
     let frame = 0
@@ -399,10 +411,16 @@ function StudyView({ user, onOpenLesson }: {
       container.removeEventListener('scroll', schedulePosition)
       window.removeEventListener('resize', schedulePosition)
     }
-  }, [selectedId, geometry, selectedLesson?.id])
+  }, [selectedId, selectedGateStageId, geometry, selectedLesson?.id])
 
   const handleSelectLesson = useCallback((lesson: RoadmapLesson) => {
+    setSelectedGateStageId(null)
     setSelectedId(lesson.id)
+  }, [])
+
+  const handleSelectStageGate = useCallback((stage: { id: number }) => {
+    setSelectedId(null)
+    setSelectedGateStageId((cur) => (cur === stage.id ? null : stage.id))
   }, [])
 
   const markerLabel = useCallback((lesson: RoadmapLesson) => {
@@ -473,7 +491,9 @@ function StudyView({ user, onOpenLesson }: {
             <RouteMapCard
               stages={stages}
               selectedLessonId={selectedLesson.id}
+              selectedGateStageId={selectedGateStageId}
               onSelect={handleSelectLesson}
+              onSelectStageGate={handleSelectStageGate}
               lang={lang}
               fullBleed
               markerLabel={markerLabel}
@@ -539,12 +559,62 @@ function StudyView({ user, onOpenLesson }: {
             </div>
           </article>
         )}
+        {selectedGateStageId !== null && (() => {
+          const gateIdx = stages.findIndex((s) => s.id === selectedGateStageId)
+          const gateStage = gateIdx >= 0 ? stages[gateIdx] : null
+          if (!gateStage) return null
+          return (
+            <article
+              ref={cardRef}
+              className={`roadmap-gate-popover${cardAbove ? ' is-above' : ''}`}
+              aria-live="polite"
+            >
+              <StageGateCard
+                stage={gateStage}
+                stageNumber={gateIdx + 1}
+                onStartTest={() => {
+                  setSelectedGateStageId(null)
+                  navigate(stageTestPath(gateStage.id))
+                }}
+              />
+            </article>
+          )
+        })()}
       </section>
+
+      {activeTestStageId !== null && (() => {
+        const targetIdx = stages.findIndex((s) => s.id === activeTestStageId)
+        const targetStage = targetIdx >= 0 ? stages[targetIdx] : null
+        if (!targetStage) return null
+        return (
+          <StageTestModal
+            stage={targetStage}
+            stageNumber={targetIdx + 1}
+            onClose={() => navigate(LEARNER_PATHS.study)}
+            onPassed={refresh}
+            onOpenLesson={(lessonId, lessonTitle) => {
+              navigate(LEARNER_PATHS.study)
+              onOpenLesson(lessonId, lessonTitle)
+            }}
+            onJumpToStage={(nextStageId) => {
+              navigate(LEARNER_PATHS.study)
+              const nextStage = stages.find((s) => s.id === nextStageId)
+              const firstLesson = nextStage?.lessons[0]
+              if (firstLesson) setSelectedId(firstLesson.id)
+            }}
+          />
+        )
+      })()}
     </div>
   )
 }
 
-function LearnerApp({ routeTab, search, hash }: { routeTab?: DashboardTab; search: string; hash: string }) {
+function LearnerApp({ routeTab, routeStageTestId, search, hash }: {
+  routeTab?: DashboardTab
+  routeStageTestId?: number
+  search: string
+  hash: string
+}) {
   const { t } = useI18n()
   const { user, isAuthenticated, logout } = useAuth()
   const { stages, refresh } = useLearning()
@@ -750,6 +820,7 @@ function LearnerApp({ routeTab, search, hash }: { routeTab?: DashboardTab; searc
           {effectiveTab === 'study' && (
             <StudyView
               user={user}
+              routeStageTestId={routeStageTestId}
               onOpenLesson={(lessonId, lessonTitle) => setActiveLesson({ id: lessonId, title: lessonTitle })}
             />
           )}
@@ -840,9 +911,12 @@ function App() {
   const { pathname, search, hash } = new URL(url, window.location.origin)
   const adminView = adminViewForLocation(pathname, hash)
   const learnerTab = learnerTabForPath(pathname)
+  const stageTestStageId = stageTestIdForPath(pathname)
   const canonicalUrl = adminView
     ? adminPath(adminView) + search
-    : learnerTab ? LEARNER_PATHS[learnerTab] + search + hash : url
+    : stageTestStageId
+      ? stageTestPath(stageTestStageId) + search + hash
+      : learnerTab ? LEARNER_PATHS[learnerTab] + search + hash : url
 
   useEffect(() => {
     if (canonicalUrl !== url) navigate(canonicalUrl, { replace: true })
@@ -854,6 +928,9 @@ function App() {
         <AdminApp view={adminView} />
       </Suspense>
     )
+  }
+  if (stageTestStageId) {
+    return <LearnerApp routeTab="study" routeStageTestId={stageTestStageId} search={search} hash={hash} />
   }
   if (learnerTab || pathname === '/') {
     return <LearnerApp routeTab={learnerTab} search={search} hash={hash} />

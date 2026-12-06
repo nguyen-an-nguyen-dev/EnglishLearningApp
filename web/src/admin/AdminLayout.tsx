@@ -1,5 +1,6 @@
 import {
   ChartBar,
+  Exam,
   Flag,
   GridFour,
   SignOut,
@@ -12,6 +13,7 @@ import { useAuth } from '../context/AuthContext'
 import { Avatar } from '../components/Avatar'
 import { useI18n } from '../i18n'
 import { AdminLessonsPanel } from '../components/admin/AdminLessonsPanel'
+import { AdminStageTestsPanel } from '../components/admin/AdminStageTestsPanel'
 import { AdminVideoPanel } from '../components/admin/AdminVideoPanel'
 import { AdminShopPanel } from '../components/admin/AdminShopPanel'
 import { AdminArenaPanel } from '../components/admin/AdminArenaPanel'
@@ -34,6 +36,7 @@ export function AdminLayout({ view, onLogoutDone }: { view: AdminViewId; onLogou
   const items: Array<{ id: AdminViewId; label: string; short: string; icon: typeof GridFour }> = [
     { id: 'overview', label: t.consoleNavOverview, short: t.consoleNavOverview, icon: GridFour },
     { id: 'content', label: t.consoleNavContent, short: vi ? 'Nội dung' : 'Content', icon: Flag },
+    { id: 'stage-tests', label: vi ? 'Kiểm tra chặng' : 'Stage Tests', short: vi ? 'Kiểm tra' : 'Tests', icon: Exam },
     { id: 'videos', label: t.consoleNavVideos, short: 'Video', icon: VideoCamera },
     { id: 'shop', label: vi ? 'Cửa hàng' : 'Shop', short: 'Shop', icon: Storefront },
     { id: 'arena', label: vi ? 'Đấu trường' : 'Arena', short: 'Arena', icon: Sword },
@@ -119,6 +122,7 @@ export function AdminLayout({ view, onLogoutDone }: { view: AdminViewId; onLogou
         <main className="admin-content">
           {view === 'overview' && <AdminOverview onNavigate={setView} />}
           {view === 'content' && <AdminLessonsPanel />}
+          {view === 'stage-tests' && <AdminStageTestsPanel />}
           {view === 'videos' && (
             <div className="admin-card admin-panel-card">
               <AdminVideoPanel />

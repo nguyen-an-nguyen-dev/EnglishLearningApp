@@ -136,8 +136,13 @@ test('lesson completion awards eligible badges once and persists them', async ()
     );
   }
   await testPool.execute('UPDATE users SET xp = 480 WHERE id = ?', [badgeUser.id]);
-
   const targetLessonId = lessonRows[9].id;
+  await testPool.execute(
+    `INSERT INTO user_stage_progress (user_id, stage_id, status, unlocked_at)
+     SELECT ?, l.stage_id, 'unlocked', NOW() FROM lessons l WHERE l.id = ?
+     ON DUPLICATE KEY UPDATE status = 'unlocked'`,
+    [badgeUser.id, targetLessonId],
+  );
   const [answerRows] = await testPool.execute<AnswerRow[]>(
     `SELECT q.id AS question_id, q.question_type, a.id AS answer_id, a.answer_text, a.is_correct
      FROM questions q JOIN answers a ON a.question_id = q.id
