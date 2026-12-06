@@ -105,6 +105,9 @@ CREATE TABLE `stages` (
   `code` varchar(50) NOT NULL,
   `title` varchar(120) NOT NULL,
   `description` varchar(500) DEFAULT NULL,
+  `cefr_level` enum('A1','A2','B1','B2','C1','C2') NOT NULL DEFAULT 'A1',
+  `can_do_vi` text DEFAULT NULL,
+  `can_do_en` text DEFAULT NULL,
   `theme_key` varchar(40) NOT NULL DEFAULT 'forest',
   `accent_color` char(7) NOT NULL DEFAULT '#00ABDC',
   `sort_order` tinyint(3) unsigned NOT NULL,
@@ -238,18 +241,30 @@ CREATE TABLE `progress` (
 -- questions
 CREATE TABLE `questions` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
-  `lesson_id` bigint(20) unsigned NOT NULL,
+  `stage_id` bigint(20) unsigned DEFAULT NULL,
+  `lesson_id` bigint(20) unsigned DEFAULT NULL,
   `question_text` text NOT NULL,
   `question_type` varchar(40) NOT NULL DEFAULT 'multiple_choice' CHECK (`question_type` IN ('multiple_choice', 'fill_choice', 'listen_choice', 'word_order', 'listening', 'fill_blank', 'translate', 'speaking')),
   `explanation` text DEFAULT NULL,
   `audio_url` varchar(2048) DEFAULT NULL,
   `word_bank` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`word_bank`)),
   `difficulty` enum('beginner','intermediate','advanced') NOT NULL DEFAULT 'beginner',
+  `cefr_level` enum('A1','A2','B1','B2','C1','C2') NOT NULL DEFAULT 'A1',
+  `skill` enum('vocabulary','grammar','reading','listening','speaking','writing') NOT NULL DEFAULT 'vocabulary',
+  `topic` varchar(120) DEFAULT NULL,
+  `grammar_point` varchar(160) DEFAULT NULL,
+  `difficulty_level` tinyint(3) unsigned NOT NULL DEFAULT 1,
+  `cognitive_level` enum('remember','understand','apply','analyze') NOT NULL DEFAULT 'remember',
+  `source_reference` varchar(255) DEFAULT NULL,
+  `is_for_final_test` tinyint(1) NOT NULL DEFAULT 0,
   `sort_order` tinyint(3) unsigned NOT NULL,
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  `archived_at` timestamp NULL DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_questions_lesson_order` (`lesson_id`,`sort_order`),
   KEY `idx_questions_lesson` (`lesson_id`),
+  KEY `idx_questions_stage_final` (`stage_id`,`is_for_final_test`,`archived_at`),
+  KEY `idx_questions_cefr_skill` (`cefr_level`,`skill`,`difficulty_level`),
   CONSTRAINT `fk_questions_lesson` FOREIGN KEY (`lesson_id`) REFERENCES `lessons` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB AUTO_INCREMENT=609 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -282,6 +297,86 @@ CREATE TABLE `learning_answer_attempts` (
   CONSTRAINT `fk_learning_attempt_question` FOREIGN KEY (`question_id`) REFERENCES `questions` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
   CONSTRAINT `fk_learning_attempt_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB AUTO_INCREMENT=1902 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- stage_tests
+CREATE TABLE `stage_tests` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `stage_id` bigint(20) unsigned NOT NULL,
+  `title` varchar(160) NOT NULL,
+  `description` varchar(600) DEFAULT NULL,
+  `pass_score` tinyint(3) unsigned NOT NULL DEFAULT 75,
+  `min_lesson_completion_pct` tinyint(3) unsigned NOT NULL DEFAULT 80,
+  `time_limit_minutes` smallint(5) unsigned NOT NULL DEFAULT 15,
+  `question_count` smallint(5) unsigned NOT NULL DEFAULT 10,
+  `shuffle_questions` tinyint(1) NOT NULL DEFAULT 1,
+  `shuffle_options` tinyint(1) NOT NULL DEFAULT 1,
+  `retake_cooldown_minutes` smallint(5) unsigned NOT NULL DEFAULT 5,
+  `blueprint_json` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`blueprint_json`)),
+  `is_published` tinyint(1) NOT NULL DEFAULT 0,
+  `archived_at` timestamp NULL DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`id`),
+  KEY `idx_stage_tests_stage_pub` (`stage_id`,`is_published`,`archived_at`),
+  CONSTRAINT `fk_stage_tests_stage` FOREIGN KEY (`stage_id`) REFERENCES `stages` (`id`) ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- stage_test_questions
+CREATE TABLE `stage_test_questions` (
+  `stage_test_id` bigint(20) unsigned NOT NULL,
+  `question_id` bigint(20) unsigned NOT NULL,
+  `sort_order` smallint(5) unsigned NOT NULL DEFAULT 1,
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`stage_test_id`,`question_id`),
+  KEY `idx_stq_question` (`question_id`),
+  CONSTRAINT `fk_stq_test` FOREIGN KEY (`stage_test_id`) REFERENCES `stage_tests` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_stq_question` FOREIGN KEY (`question_id`) REFERENCES `questions` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- stage_test_attempts
+CREATE TABLE `stage_test_attempts` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `user_id` bigint(20) unsigned NOT NULL,
+  `stage_test_id` bigint(20) unsigned NOT NULL,
+  `stage_id` bigint(20) unsigned NOT NULL,
+  `status` enum('in_progress','submitted','expired') NOT NULL DEFAULT 'in_progress',
+  `question_ids_json` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (json_valid(`question_ids_json`)),
+  `option_order_json` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`option_order_json`)),
+  `answers_json` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`answers_json`)),
+  `skill_breakdown_json` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`skill_breakdown_json`)),
+  `recommended_lesson_ids_json` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`recommended_lesson_ids_json`)),
+  `score` decimal(5,2) DEFAULT NULL,
+  `correct_count` smallint(5) unsigned DEFAULT NULL,
+  `total_questions` smallint(5) unsigned NOT NULL,
+  `passed` tinyint(1) NOT NULL DEFAULT 0,
+  `started_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  `expires_at` datetime NOT NULL,
+  `submitted_at` timestamp NULL DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_sta_user_test` (`user_id`,`stage_test_id`,`started_at`),
+  KEY `idx_sta_test_status` (`stage_test_id`,`status`,`passed`),
+  KEY `idx_sta_stage` (`stage_id`),
+  CONSTRAINT `fk_sta_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_sta_test` FOREIGN KEY (`stage_test_id`) REFERENCES `stage_tests` (`id`) ON UPDATE CASCADE,
+  CONSTRAINT `fk_sta_stage` FOREIGN KEY (`stage_id`) REFERENCES `stages` (`id`) ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- user_stage_progress
+CREATE TABLE `user_stage_progress` (
+  `user_id` bigint(20) unsigned NOT NULL,
+  `stage_id` bigint(20) unsigned NOT NULL,
+  `status` enum('locked','unlocked','in_progress','completed') NOT NULL DEFAULT 'locked',
+  `unlocked_at` timestamp NULL DEFAULT NULL,
+  `completed_at` timestamp NULL DEFAULT NULL,
+  `best_score` decimal(5,2) DEFAULT NULL,
+  `passed_attempt_id` bigint(20) unsigned DEFAULT NULL,
+  `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`user_id`,`stage_id`),
+  KEY `idx_usp_stage_status` (`stage_id`,`status`),
+  CONSTRAINT `fk_usp_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_usp_stage` FOREIGN KEY (`stage_id`) REFERENCES `stages` (`id`) ON UPDATE CASCADE,
+  CONSTRAINT `fk_usp_attempt` FOREIGN KEY (`passed_attempt_id`) REFERENCES `stage_test_attempts` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Module: Video library
 -- video_lessons
