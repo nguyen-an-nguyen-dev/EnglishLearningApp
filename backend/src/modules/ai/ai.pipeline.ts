@@ -27,8 +27,19 @@ export interface TurnRequest {
   maxTokens?: number;
   brief?: boolean;
   buddy?: boolean;
+  /** When true, verifies the reply includes a fill-in-the-blank (___) and answer line, repairing once if missing. */
+  validatePractice?: boolean;
   signal?: AbortSignal;
   onDraft?: (text: string) => void;
+}
+
+const PRACTICE_REPAIR_PROMPT = [
+  'Câu trả lời vừa rồi thiếu câu hỏi điền khuyết có chỗ trống ___ hoặc thiếu dòng “Đáp án:” / “Answer:”.',
+  'Hãy viết lại đầy đủ ngay trong trường reply (dùng ngôn ngữ người học yêu cầu): gồm 1 câu hỏi có chỗ trống ___ và dòng cuối ghi “Đáp án:” (tiếng Việt) hoặc “Answer:” (tiếng Anh).',
+].join(' ');
+
+export function hasCompletePracticeExercise(reply: string): boolean {
+  return /_{2,}/.test(reply) && /(?:đáp án|answer)\s*:/iu.test(reply);
 }
 
 /**
@@ -71,14 +82,39 @@ export async function answerTurn(request: TurnRequest): Promise<AiReply> {
   }
 
   try {
-    return await generateReply(request.messages, {
+    const reply = await generateReply(request.messages, {
       timeoutMs,
       maxTokens: request.maxTokens ?? MAX_REPLY_TOKENS,
       brief: request.brief,
       buddy: request.buddy,
       signal: request.signal,
-      onDraft: request.onDraft,
+      onDraft: request.validatePractice ? undefined : request.onDraft,
     });
+    if (request.validatePractice && !hasCompletePracticeExercise(reply.reply)) {
+      const repairTimeout = stepBudget(deadline, request.buddy ? 10_000 : env.aiTimeoutMs);
+      if (repairTimeout !== null) {
+        try {
+          const repaired = await generateReply(
+            [
+              ...request.messages,
+              { role: 'assistant', content: JSON.stringify({ reply: reply.reply, feedback: [], followups: [], action: null, reminder: null }) },
+              { role: 'user', content: PRACTICE_REPAIR_PROMPT },
+            ],
+            {
+              timeoutMs: repairTimeout,
+              maxTokens: request.maxTokens ?? MAX_REPLY_TOKENS,
+              brief: false,
+              buddy: request.buddy,
+              signal: request.signal,
+            },
+          );
+          if (hasCompletePracticeExercise(repaired.reply)) return repaired;
+        } catch {
+          // Keep the initial reply if the repair attempt fails.
+        }
+      }
+    }
+    return reply;
   } catch (error) {
     request.signal?.throwIfAborted();
     // A provider outage is exactly why the deterministic answer exists.

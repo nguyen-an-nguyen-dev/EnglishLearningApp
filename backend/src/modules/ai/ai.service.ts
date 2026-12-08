@@ -146,7 +146,9 @@ async function answerCoachTurn(
     flavor: 'coach',
     offline,
     maxTokens: isShortIntent(effectiveIntent) ? 480 : 850,
+    brief: effectiveIntent !== 'practice',
     buddy: true,
+    validatePractice: effectiveIntent === 'practice',
     signal,
     onDraft: isOperationRequest(message) || /\b(?:nhac|remind)\b/.test(normalizeDestination(message))
       ? undefined : onDraft,

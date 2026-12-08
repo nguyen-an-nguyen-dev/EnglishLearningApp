@@ -877,3 +877,51 @@ test('a described red car is looked up in the real shop catalogue', () => {
   assert.equal(parseBuddyCommand('chiếc xe màu đỏ')?.kind, 'shopItem');
   assert.equal(parseBuddyCommand('có chiếc xe màu đỏ không')?.kind, 'shopItem');
 });
+
+test('practice turns keep low DeepSeek reasoning and repair replies missing ___ or answer line', async (t) => {
+  const { answerTurn, hasCompletePracticeExercise } = await import('../src/modules/ai/ai.pipeline');
+  assert.equal(hasCompletePracticeExercise('Đây là bài tập nhỏ. Điền vào chỗ trống nhé!'), false);
+  assert.equal(hasCompletePracticeExercise('She ___ (go) home.\nĐáp án: goes'), true);
+  assert.equal(hasCompletePracticeExercise('Yesterday I ___ (visit) Da Nang.\nAnswer: visited'), true);
+
+  const previous = { thApiKey: env.thApiKey, thApiUrl: env.thApiUrl, thModel: env.thModel, aiApiKey: env.aiApiKey };
+  Object.assign(env, {
+    thApiKey: 'test-practice-primary',
+    thApiUrl: 'https://tokenharbor.ai/v1/chat/completions',
+    thModel: 'deepseek-v4.1-flash-1017',
+    aiApiKey: '',
+  });
+  t.after(() => Object.assign(env, previous));
+
+  const seenEfforts: unknown[] = [];
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    calls += 1;
+    const body = JSON.parse(String(init?.body));
+    seenEfforts.push(body.reasoning_effort);
+    if (calls === 1) {
+      return providerResponse(JSON.stringify({
+        reply: 'Đây là bài tập nhỏ về giới từ in/on/at. Điền vào chỗ trống nhé!',
+        feedback: [], followups: [], action: null, reminder: null,
+      }));
+    }
+    return providerResponse(JSON.stringify({
+      reply: 'We have a meeting ___ Monday morning.\nĐáp án: on',
+      feedback: [], followups: [], action: null, reminder: null,
+    }));
+  });
+
+  const repaired = await answerTurn({
+    messages: [{ role: 'user', content: 'Tạo bài tập in/on/at.' }],
+    flavor: 'coach',
+    offline: null,
+    brief: false,
+    buddy: true,
+    validatePractice: true,
+  });
+
+  assert.equal(calls, 2);
+  assert.deepEqual(seenEfforts, ['low', 'low']);
+  assert.equal(hasCompletePracticeExercise(repaired.reply), true);
+  assert.match(repaired.reply, /Đáp án: on/);
+});

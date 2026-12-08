@@ -122,7 +122,7 @@ async function requestTarget(
   }
 
   let response: Response;
-  const fastDeepSeek = (options.buddy || options.brief) && supportsBriefReasoning(target);
+  const fastDeepSeek = (options.brief ?? Boolean(options.buddy)) && supportsBriefReasoning(target);
   const stream = Boolean(options.onDraft) && supportsStreaming(apiUrl);
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
