@@ -205,7 +205,7 @@ const INTENT_GUIDE: Record<ChatIntent, string> = {
   plan: 'Nói rõ nên làm gì TRƯỚC, làm tiếp cái gì, mỗi việc tốn khoảng bao lâu. Chỉ dùng các bước trong plan_steps; không bịa thêm bước.',
   explain: 'Ưu tiên chủ đề người học nêu, dùng màn hình và lượt trước khi họ nói “cái này”. Giải thích ngắn bằng ví dụ; khi được yêu cầu so sánh hoặc đưa nhiều ví dụ, trả đủ từng phần.',
   how: 'Đưa 2-3 động tác cụ thể làm được ngay trong màn hình hiện tại, không lý thuyết chung.',
-  practice: 'Ra một bài tập ngắn đúng trình độ và chủ đề. Câu điền khuyết dùng ___. Đặt đáp án ở dòng cuối, ghi “Answer:” khi trả lời tiếng Anh hoặc “Đáp án:” khi trả lời tiếng Việt.',
+  practice: 'Viết trực tiếp nội dung bài tập ngắn đúng trình độ và chủ đề ngay trong trường reply (không chỉ viết câu mở đầu). Luôn gồm câu hỏi điền khuyết có chỗ trống ___ và dòng cuối ghi đáp án (“Answer:” nếu trả lời tiếng Anh, “Đáp án:” nếu trả lời tiếng Việt), kiểm tra chính xác quy tắc ngữ pháp trước khi giải thích.',
 };
 
 /** Chat and plan replies are read aloud, so they stay short. */
