@@ -201,6 +201,7 @@
 .rank-row.is-current-user {
   background: var(--rank-highlight);
   box-shadow: inset 4px 0 0 #ffd23f;
+  
 }
 .rank-row-place {
   color: var(--rank-muted);
@@ -354,7 +355,7 @@
   .lad.ores .tr > span:not(.ore-crest) { font-size: 8px; }
   .rank-row { grid-template-columns: 28px 32px minmax(0, 1fr) auto; gap: 7px; padding-inline: 7px; }
   .rank-zone-heading small { max-width: 50%; }
-  .rank-score { font-size: 14px; }
+  .rank-score { font-size: 15px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .rank-tab,
