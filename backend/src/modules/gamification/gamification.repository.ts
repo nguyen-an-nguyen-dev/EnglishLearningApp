@@ -1,5 +1,6 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { pool } from '../../db/pool';
+import { normalizeSqlInteger } from '../../db/sql';
 import { playableLesson } from '../learning/lesson-visibility';
 import { LEAGUE_TIERS, leagueTierQueryValues, normalizeLeagueTier } from './gamification.types';
 import type {
@@ -901,6 +902,7 @@ export async function getLeagueBoard(
   tier: LeagueTier,
   limit = 50,
 ): Promise<LeagueRow[]> {
+  const safeLimit = normalizeSqlInteger(limit, 50, 1);
   const [rows] = await pool.execute<LeagueRow[]>(
     `SELECT st.user_id AS userId, u.display_name AS name, st.race_points,
             u.league_tier AS tier,
@@ -913,8 +915,8 @@ export async function getLeagueBoard(
      LEFT JOIN shop_items n ON n.id = en.item_id
      WHERE st.season_id = ? AND u.league_tier IN (?, ?) AND st.race_points > 0
      ORDER BY st.race_points DESC, st.user_id ASC
-     LIMIT ?`,
-    [seasonId, ...leagueTierQueryValues(tier), limit],
+     LIMIT ${safeLimit}`,
+    [seasonId, ...leagueTierQueryValues(tier)],
   );
   return rows;
 }

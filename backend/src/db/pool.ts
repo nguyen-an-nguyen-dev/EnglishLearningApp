@@ -3,6 +3,7 @@ import mysql from 'mysql2/promise';
 import type { PoolConnection } from 'mysql2/promise';
 import { env } from '../config/env';
 
+
 export const pool = mysql.createPool({
   host: env.dbHost,
   port: env.dbPort,

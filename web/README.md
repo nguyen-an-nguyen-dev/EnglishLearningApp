@@ -40,7 +40,8 @@ API web dùng chung biến môi trường `VITE_API_URL`. Đặt giá trị thà
 `https://english-learning-api-yms1.onrender.com/api` trong môi trường build của
 Vercel để trình duyệt gọi trực tiếp backend Render. Khi không đặt biến này,
 web dùng `/api` và Vite chuyển tiếp yêu cầu tới backend local; bản production
-sẽ báo lỗi build nếu thiếu biến này.
+sẽ báo lỗi build nếu thiếu biến này..............
+111111111
 
 ## Bác Turbo
 

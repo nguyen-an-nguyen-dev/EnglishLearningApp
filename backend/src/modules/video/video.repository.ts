@@ -1,5 +1,6 @@
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { pool } from '../../db/pool';
+import { normalizeSqlInteger } from '../../db/sql';
 import { awardEligibleBadges } from '../badges/badges.repository';
 import type { Badge } from '../badges/badges.types';
 import {
@@ -118,10 +119,11 @@ export async function getFirstSegmentsByVideo(
   videoId: number,
   limit: number,
 ): Promise<VideoSegmentRow[]> {
+  const safeLimit = normalizeSqlInteger(limit, 3, 1);
   const [rows] = await pool.execute<VideoSegmentRow[]>(
     `SELECT id, video_id, start_ms, end_ms, text_en, text_vi, sort_order
-     FROM video_segments WHERE video_id = ? ORDER BY sort_order ASC LIMIT ?`,
-    [videoId, limit],
+     FROM video_segments WHERE video_id = ? ORDER BY sort_order ASC LIMIT ${safeLimit}`,
+    [videoId],
   );
   return rows;
 }

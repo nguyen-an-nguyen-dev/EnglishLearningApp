@@ -11,7 +11,7 @@ nhận câu hỏi bằng giọng nói hoặc văn bản, tra cứu tài nguyên 
 
 ---
 
-## 1. Tổng quan kiến trúc
+## 1. Tổng quan kiến trúc.
 
 ```
 ┌──────────────────────┐
