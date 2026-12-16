@@ -12,7 +12,13 @@ export async function getLastActivityAt(userId: number): Promise<Date | null> {
        COALESCE((SELECT MAX(completed_at) FROM progress WHERE user_id = ?), '1970-01-01'),
        COALESCE((SELECT MAX(updated_at) FROM video_progress WHERE user_id = ?), '1970-01-01'),
        COALESCE((SELECT MAX(created_at) FROM learning_answer_attempts WHERE user_id = ?), '1970-01-01'),
-       COALESCE((SELECT MAX(created_at) FROM matches WHERE player_one_id = ? OR player_two_id = ?), '1970-01-01')
+       COALESCE((
+         SELECT m.created_at
+         FROM matches m
+         WHERE m.player_one_id = ? OR m.player_two_id = ?
+         ORDER BY m.created_at DESC, m.id DESC
+         LIMIT 1
+       ), '1970-01-01')
      ) AS last_activity`,
     [userId, userId, userId, userId, userId],
   );

@@ -1,5 +1,6 @@
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { pool } from '../../db/pool';
+import { normalizeSqlInteger } from '../../db/sql';
 import { HttpError } from '../../middleware/error-handler';
 import { playableLesson } from '../learning/lesson-visibility';
 import { VISIBLE_TO_USER_SQL } from '../video/video.repository';
@@ -321,10 +322,11 @@ export async function getMessages(chatId: number): Promise<MessageRow[]> {
 }
 
 export async function getConversationHistory(chatId: number, limit = 20): Promise<MessageRow[]> {
+  const safeLimit = normalizeSqlInteger(limit, 20, 1);
   const [rows] = await pool.execute<MessageDbRow[]>(
     `SELECT id, chat_id, role, content, created_at
-     FROM messages WHERE chat_id = ? AND role <> 'SYSTEM' ORDER BY id DESC LIMIT ?`,
-    [chatId, limit],
+     FROM messages WHERE chat_id = ? AND role <> 'SYSTEM' ORDER BY id DESC LIMIT ${safeLimit}`,
+    [chatId],
   );
   return rows.reverse();
 }
@@ -342,12 +344,15 @@ function storedDestinations(value: unknown): ChatAction[] {
 }
 
 export async function getCoachConversationHistory(chatId: number, limit?: number): Promise<CoachMessageRow[]> {
+  const safeLimit = limit === undefined
+    ? undefined
+    : normalizeSqlInteger(Math.ceil(limit * 1.5) + 2, 2, 1);
   const [rows] = await pool.execute<CoachMessageDbRow[]>(
     `SELECT id, chat_id, role, content, created_at
      FROM messages
      WHERE chat_id = ? AND (role <> 'SYSTEM' OR content LIKE ?)
-     ORDER BY id DESC${limit === undefined ? '' : ' LIMIT ?'}`,
-    [chatId, `${COACH_DESTINATIONS}%`, ...(limit === undefined ? [] : [Math.ceil(limit * 1.5) + 2])],
+     ORDER BY id DESC${safeLimit === undefined ? '' : ` LIMIT ${safeLimit}`}`,
+    [chatId, `${COACH_DESTINATIONS}%`],
   );
   const history: CoachMessageRow[] = [];
   for (const [index, row] of rows.entries()) {

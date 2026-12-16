@@ -531,7 +531,7 @@ export async function getShopItem(
 ): Promise<ShopItemRow | undefined> {
   const [rows] = await connection.execute<ShopItemRow[]>(
     `SELECT ${itemColumns} FROM shop_items WHERE id = ?
-       ${activeOnly ? 'AND active = 1' : ''} LOCK IN SHARE MODE`,
+       ${activeOnly ? 'AND active = 1' : ''} FOR UPDATE`,
     [itemId],
   );
   return rows[0];
@@ -771,7 +771,7 @@ export async function getDefaultCosmetic(connection: PoolConnection, slot: strin
   const [[item]] = await connection.execute<ShopItemRow[]>(
     `SELECT ${itemColumns} FROM shop_items
      WHERE slot = ? AND unlock_type = 'default' AND active = 1
-     ORDER BY (code = ?) DESC, sort_order, id LIMIT 1 LOCK IN SHARE MODE`,
+     ORDER BY (code = ?) DESC, sort_order, id LIMIT 1 FOR UPDATE`,
     [slot, `${slot}_default`],
   );
   return item;
