@@ -1,5 +1,6 @@
 import type { ResultSetHeader } from 'mysql2/promise';
 import { pool } from '../../db/pool';
+import { normalizeSqlInteger } from '../../db/sql';
 import type { LanguageCode, TranslationHistoryRow, TranslationResult } from './translations.types';
 
 export async function saveTranslation(
@@ -40,6 +41,7 @@ export async function saveTranslation(
 }
 
 export async function trimTranslations(userId: number, keep = 10): Promise<number> {
+  const safeKeep = normalizeSqlInteger(keep, 10);
   const [result] = await pool.execute<ResultSetHeader>(
     `DELETE FROM translations
       WHERE user_id = ?
@@ -48,10 +50,10 @@ export async function trimTranslations(userId: number, keep = 10): Promise<numbe
             SELECT id FROM translations
             WHERE user_id = ?
             ORDER BY created_at DESC, id DESC
-            LIMIT ?
+            LIMIT ${safeKeep}
           ) keep
         )`,
-    [userId, userId, keep],
+    [userId, userId],
   );
   return result.affectedRows;
 }
