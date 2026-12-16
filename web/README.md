@@ -36,6 +36,12 @@ Client dùng `src/services/apiClient.ts` để gắn JWT cho yêu cầu cần ph
 xử lý phiên hết hạn.
 [Bản đồ URL người học](src/utils/learnerRoutes.ts) · [Bản đồ URL quản trị](src/admin/adminRoute.ts)
 
+API web dùng chung biến môi trường `VITE_API_URL`. Đặt giá trị thành
+`https://english-learning-api-yms1.onrender.com/api` trong môi trường build của
+Vercel để trình duyệt gọi trực tiếp backend Render. Khi không đặt biến này,
+web dùng `/api` và Vite chuyển tiếp yêu cầu tới backend local; bản production
+sẽ báo lỗi build nếu thiếu biến này.
+
 ## Bác Turbo
 
 Bác Turbo xuất hiện dưới dạng thanh điều khiển có mic và nút nhập chữ. Khi
@@ -62,8 +68,9 @@ npm run build
 Vite ghi bản build vào `dist/`, gồm `index.html` và `cosmetics-preview.html`.
 `npm run preview` dùng để xem bản build trên máy phát triển.
 Khi triển khai, phục vụ tệp tĩnh từ `dist/` và trả `index.html` cho
-các URL màn hình khi người dùng mở trực tiếp hoặc tải lại. Chuyển tiếp
-`/api`, `/media` và `/socket.io` đến backend qua cùng origin với web.
+các URL màn hình khi người dùng mở trực tiếp hoặc tải lại. Đặt `VITE_API_URL`
+trong Vercel trước khi build; nếu dùng URL tương đối `/api`, cần cấu hình chuyển
+tiếp `/api`, `/media` và `/socket.io` tới backend.
 Giữ chuyển tiếp WebSocket cho Socket.IO và hỗ trợ `PUT` để quản trị viên lưu
 phân đoạn video.
 

@@ -1,4 +1,5 @@
 import { authStorage } from './authStorage'
+import { apiUrl } from './apiConfig'
 
 export interface SpeechTranscript {
   text: string
@@ -15,7 +16,7 @@ export interface SpeechStatus {
 }
 
 export async function getSpeechStatusApi(): Promise<SpeechStatus> {
-  const response = await fetch('/api/speech/status')
+  const response = await fetch(apiUrl('/api/speech/status'))
   const body = (await response.json().catch(() => ({}))) as {
     success?: boolean
     data?: SpeechStatus
@@ -57,7 +58,7 @@ async function postSpeechAudio<T>(path: string, blob: Blob, signal?: AbortSignal
   const token = authStorage.getToken()
   if (!token) throw new Error('Bạn cần đăng nhập lại.')
 
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -94,7 +95,7 @@ export async function synthesizeSpeechApi(
 
   const timeout = AbortSignal.timeout(25_000)
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
-  const synthesize = () => fetch('/api/speech/synthesize', {
+  const synthesize = () => fetch(apiUrl('/api/speech/synthesize'), {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,

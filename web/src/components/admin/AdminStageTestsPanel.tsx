@@ -30,6 +30,7 @@ import {
 } from '../../services/adminService'
 import { authStorage } from '../../services/authStorage'
 import { ApiError } from '../../services/apiClient'
+import { apiUrl } from '../../services/apiConfig'
 import {
   CEFR_LEVELS,
   COGNITIVE_LEVELS,
@@ -331,7 +332,7 @@ export function AdminStageTestsPanel() {
 
   async function handleExport(format: 'csv' | 'json') {
     const token = authStorage.getToken()
-    const res = await fetch(`/api/admin/stages/${bankStageId}/question-bank/export?format=${format}`, {
+    const res = await fetch(apiUrl(`/api/admin/stages/${bankStageId}/question-bank/export?format=${format}`), {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
     if (!res.ok) {

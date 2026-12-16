@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { mediaUrl } from '../../services/apiConfig'
 import './streak-flame.css'
 
 export type StreakFlameState = 'happy' | 'sad' | 'ice' | 'grey'
@@ -42,7 +43,7 @@ export function StreakFlame({ size = 48, state }: StreakFlameProps) {
       <img
         key={state}
         className="streak-flame-sprite"
-        src={`/media/flames/flame-${state}.svg`}
+        src={mediaUrl(`/media/flames/flame-${state}.svg`)}
         width={size}
         height={height * 5}
         alt=""

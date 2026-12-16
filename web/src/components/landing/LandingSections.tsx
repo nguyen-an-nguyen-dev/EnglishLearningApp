@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DemoVideoPanel } from './DemoVideoPanel'
 import { useHeroTilt } from './useHeroTilt'
+import { apiUrl } from '../../services/apiConfig'
 import logoUrl from '../../assets/logo.png'
 import {
   ArrowCounterClockwise,
@@ -214,7 +215,7 @@ export function CurriculumSection() {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/stages')
+    fetch(apiUrl('/api/stages'))
       .then((response) => response.json())
       .then((body: { success?: boolean; data?: { stages?: PublicStage[] } }) => {
         if (cancelled) return

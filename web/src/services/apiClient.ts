@@ -1,4 +1,5 @@
 import { authStorage } from './authStorage'
+import { apiUrl } from './apiConfig'
 
 interface ApiEnvelope<T> {
   success: boolean
@@ -41,7 +42,7 @@ export async function requestApi<T>(
 ): Promise<T> {
   if (!token) throw new Error('Bạn cần đăng nhập lại.')
 
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     ...options,
     headers: {
       'Content-Type': 'application/json',
@@ -76,7 +77,7 @@ export async function requestPublicApi<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     ...options,
     headers: {
       'Content-Type': 'application/json',

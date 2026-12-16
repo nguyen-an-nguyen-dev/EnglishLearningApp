@@ -1,5 +1,6 @@
 import { io, type Socket } from 'socket.io-client'
 import { requestApi } from './apiClient'
+import { apiOrigin } from './apiConfig'
 import type {
   ArenaSummary,
   BattleAnswerResult,
@@ -37,7 +38,7 @@ interface ServerToClientEvents {
 export type BattleSocket = Socket<ServerToClientEvents, ClientToServerEvents>
 
 export function createBattleSocket(token: string): BattleSocket {
-  return io({
+  return io(apiOrigin(), {
     autoConnect: false,
     auth: { token },
     reconnection: false,
