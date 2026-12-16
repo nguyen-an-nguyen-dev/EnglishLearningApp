@@ -8,6 +8,10 @@
     {
       "source": "/media/:path*",
       "destination": "https://english-learning-api-yms1.onrender.com/media/:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
     }
   ]
 }
