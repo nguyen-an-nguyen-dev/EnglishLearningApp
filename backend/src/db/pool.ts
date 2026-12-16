@@ -1,3 +1,4 @@
+
 import mysql from 'mysql2/promise';
 import type { PoolConnection } from 'mysql2/promise';
 import { env } from '../config/env';
@@ -8,6 +9,12 @@ export const pool = mysql.createPool({
   user: env.dbUser,
   password: env.dbPassword,
   database: env.dbName,
+
+  // SSL/TLS cho TiDB Cloud
+  ssl: {
+    minVersion: 'TLSv1.2',
+  },
+
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0,
@@ -23,8 +30,11 @@ pool.on('connection', (connection) => {
   });
 });
 
-export async function inTransaction<T>(run: (connection: PoolConnection) => Promise<T>): Promise<T> {
+export async function inTransaction<T>(
+  run: (connection: PoolConnection) => Promise<T>
+): Promise<T> {
   const connection = await pool.getConnection();
+
   try {
     await connection.beginTransaction();
     const result = await run(connection);
