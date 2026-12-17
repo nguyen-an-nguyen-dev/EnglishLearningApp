@@ -195,7 +195,7 @@ export async function startRegistrationApi(
   try {
     const data = await requestPublicApi<StartRegistrationResult>(
       AUTH_ENDPOINTS.registerStart,
-      jsonRequest(payload),
+      { ...jsonRequest(payload), signal: AbortSignal.timeout(45_000) },
     );
     if (!isStartRegistrationResult(data)) throw new Error('Không nhận được phản hồi đăng ký.');
     return data;
@@ -226,7 +226,7 @@ export async function resendRegistrationOtpApi(email: string): Promise<StartRegi
   try {
     const data = await requestPublicApi<StartRegistrationResult>(
       AUTH_ENDPOINTS.registerResend,
-      jsonRequest({ email }),
+      { ...jsonRequest({ email }), signal: AbortSignal.timeout(45_000) },
     );
     if (!isStartRegistrationResult(data)) throw new Error('Không nhận được phản hồi đăng ký.');
     return data;

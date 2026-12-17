@@ -4,6 +4,7 @@ import jwt, { type SignOptions } from 'jsonwebtoken';
 import { env } from '../../config/env';
 import { HttpError } from '../../middleware/error-handler';
 import { isDuplicateKeyError } from '../../utils/db-errors';
+import { logger } from '../../utils/logger';
 import { ensureStreakState } from '../gamification/gamification.repository';
 import { sendRegistrationOtp } from './auth.mailer';
 import { cloudinaryAvatarStore, CloudinaryNotConfiguredError } from '../../utils/cloudinary';
@@ -80,7 +81,15 @@ async function deliverRegistrationOtp(input: {
       code: input.code,
       expiresMinutes: env.otpExpiryMinutes,
     });
-  } catch {
+  } catch (error) {
+    const mailError = error && typeof error === 'object'
+      ? error as { code?: unknown; command?: unknown; responseCode?: unknown }
+      : {};
+    logger.error('registration_otp_delivery_failed', {
+      code: typeof mailError.code === 'string' ? mailError.code : 'SMTP_ERROR',
+      command: typeof mailError.command === 'string' ? mailError.command : undefined,
+      response_code: typeof mailError.responseCode === 'number' ? mailError.responseCode : undefined,
+    });
     throw new HttpError(
       502,
       'Could not send the verification email. Please try again.',
