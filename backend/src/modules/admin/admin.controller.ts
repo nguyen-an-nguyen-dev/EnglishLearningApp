@@ -1,4 +1,5 @@
 import type { RequestHandler } from 'express';
+import { normalizeSqlInteger } from '../../db/sql';
 import { HttpError } from '../../middleware/error-handler';
 import * as adminService from './admin.service';
 import {
@@ -292,10 +293,8 @@ export const getStatsContent: RequestHandler = async (_request, response, next) 
 
 export const listInactiveUsers: RequestHandler = async (request, response, next) => {
   try {
-    const rawDays = Number(request.query.days);
-    const rawLimit = Number(request.query.limit);
-    const days = Number.isFinite(rawDays) && rawDays > 0 ? rawDays : 7;
-    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 50;
+    const days = Math.min(90, normalizeSqlInteger(request.query.days, 7, 1));
+    const limit = Math.min(100, normalizeSqlInteger(request.query.limit, 50, 1));
     const users = await adminService.listInactiveUsers(days, limit);
     response.json({ success: true, data: { users, days, limit } });
   } catch (error) {

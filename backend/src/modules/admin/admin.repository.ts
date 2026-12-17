@@ -1,5 +1,6 @@
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { inTransaction, pool } from '../../db/pool';
+import { normalizeSqlInteger } from '../../db/sql';
 import { HttpError } from '../../middleware/error-handler';
 import {
   LAST_ACTIVITY_JOIN,
@@ -977,6 +978,8 @@ export interface InactiveUserDbRow extends RowDataPacket {
 }
 
 export async function listInactiveUsers(minDays: number, limit: number): Promise<InactiveUserDbRow[]> {
+  const safeDays = Math.min(90, normalizeSqlInteger(minDays, 7, 1));
+  const safeLimit = Math.min(100, normalizeSqlInteger(limit, 50, 1));
   const [rows] = await pool.execute<InactiveUserDbRow[]>(
     `SELECT u.id, u.display_name, u.email, u.xp, u.streak, u.created_at,
             activity.last_activity_at,
@@ -989,8 +992,8 @@ export async function listInactiveUsers(minDays: number, limit: number): Promise
          OR activity.last_activity_at < DATE_SUB(NOW(), INTERVAL ? DAY)
        )
      ORDER BY COALESCE(activity.last_activity_at, u.created_at) ASC
-     LIMIT ?`,
-    [minDays, limit],
+     LIMIT ${safeLimit}`,
+    [safeDays],
   );
   return rows;
 }
