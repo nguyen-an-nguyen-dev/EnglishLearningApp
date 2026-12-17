@@ -1,4 +1,5 @@
 import type { RequestHandler } from 'express';
+import { normalizeSqlInteger } from '../../db/sql';
 import { HttpError } from '../../middleware/error-handler';
 import * as service from './admin.stage-tests.service';
 import {
@@ -19,8 +20,9 @@ export const listStageTests: RequestHandler = async (request, response, next) =>
     const search = typeof request.query.search === 'string' && request.query.search.trim()
       ? request.query.search.trim()
       : undefined;
-    const page = Math.max(1, Number(request.query.page ?? 1) || 1);
-    const pageSize = Math.min(100, Math.max(1, Number(request.query.pageSize ?? 20) || 20));
+    const pageSize = Math.min(100, normalizeSqlInteger(request.query.pageSize, 20, 1));
+    const maxPage = Math.floor(Number.MAX_SAFE_INTEGER / pageSize);
+    const page = Math.min(normalizeSqlInteger(request.query.page, 1, 1), maxPage);
 
     const data = await service.listStageTests({ stageId, status, search, page, pageSize });
     response.json({ success: true, data });

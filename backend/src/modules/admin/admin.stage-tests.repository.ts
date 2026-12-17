@@ -1,5 +1,6 @@
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { inTransaction, pool } from '../../db/pool';
+import { normalizeSqlInteger } from '../../db/sql';
 import type { AnswerRow } from '../learning/learning.types';
 import type {
   BankQuestionRow,
@@ -48,7 +49,10 @@ export async function listStageTests(filter: ListStageTestsFilter): Promise<{
   }
 
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const offset = (filter.page - 1) * filter.pageSize;
+  const pageSize = Math.min(100, normalizeSqlInteger(filter.pageSize, 20, 1));
+  const maxPage = Math.floor(Number.MAX_SAFE_INTEGER / pageSize);
+  const page = Math.min(normalizeSqlInteger(filter.page, 1, 1), maxPage);
+  const offset = (page - 1) * pageSize;
 
   const [[countRow]] = await pool.execute<Array<RowDataPacket & { total: number }>>(
     `SELECT COUNT(*) AS total
@@ -75,8 +79,8 @@ export async function listStageTests(filter: ListStageTestsFilter): Promise<{
      JOIN stages s ON s.id = st.stage_id
      ${whereSql}
      ORDER BY s.sort_order ASC, st.is_published DESC, st.id DESC
-     LIMIT ? OFFSET ?`,
-    [...params, filter.pageSize, offset],
+     LIMIT ${pageSize} OFFSET ${offset}`,
+    params,
   );
 
   return { rows, total: Number(countRow?.total ?? 0) };
